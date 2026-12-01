@@ -6,6 +6,7 @@ class Button;
 class Control;
 class PanelContainer;
 class PopupMenu;
+class Texture2D;
 class Window;
 
 // GodotMagic: liga o editor à interface Jetpack Compose do Android.
