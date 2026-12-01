@@ -36,9 +36,6 @@ Este é um fork experimental, mantido de forma independente. Não é uma build o
       <a href="docs/screenshots/05-scripts.png"><img src="docs/screenshots/05-scripts.png" width="210" alt="Lista de scripts GDScript do projeto"></a><br>
       <sub><b>Scripts</b><br>editor GDScript com autocomplete da engine</sub>
     </td>
-    <td align="center" width="33%" valign="middle">
-      <sub>Capturas do projeto <b>ProjetoTOPDOWN</b>, aberto no editor rodando em um celular Android.</sub>
-    </td>
   </tr>
 </table>
 
