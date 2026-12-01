@@ -12,6 +12,14 @@
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/math/aabb.h"
+#include "core/math/basis.h"
+#include "core/math/math_funcs.h"
+#include "core/math/plane.h"
+#include "core/math/projection.h"
+#include "core/math/quaternion.h"
+#include "core/math/transform_2d.h"
+#include "core/math/transform_3d.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/variant/variant_parser.h"
@@ -39,6 +47,13 @@
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
 #include "scene/gui/button.h"
+#include "scene/gui/check_box.h"
+#include "scene/gui/check_button.h"
+#include "scene/gui/item_list.h"
+#include "scene/gui/line_edit.h"
+#include "scene/gui/range.h"
+#include "scene/gui/spin_box.h"
+#include "scene/gui/tree.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/menu_button.h"
 #include "scene/gui/option_button.h"
@@ -254,6 +269,15 @@ static String _dock_kind(const String &p_class) {
 	}
 	if (p_class.contains("FindInFiles")) {
 		return "search";
+	}
+	if (p_class.contains("GridMap")) {
+		return "gridmap";
+	}
+	if (p_class.contains("Replication")) {
+		return "replication";
+	}
+	if (p_class.contains("OpenXR")) {
+		return "openxr";
 	}
 	return "other";
 }
@@ -584,9 +608,99 @@ void EditorMobileBridge::_assign_property(const StringName &p_property, const Va
 	undo_redo->commit_action();
 }
 
+static bool _variant_is_finite(const Variant &p_value) {
+	switch (p_value.get_type()) {
+		case Variant::FLOAT:
+			return Math::is_finite(double(p_value));
+		case Variant::VECTOR2: {
+			const Vector2 v = p_value;
+			return Math::is_finite(v.x) && Math::is_finite(v.y);
+		}
+		case Variant::VECTOR2I:
+			return true;
+		case Variant::VECTOR3: {
+			const Vector3 v = p_value;
+			return Math::is_finite(v.x) && Math::is_finite(v.y) && Math::is_finite(v.z);
+		}
+		case Variant::VECTOR3I:
+			return true;
+		case Variant::VECTOR4: {
+			const Vector4 v = p_value;
+			return Math::is_finite(v.x) && Math::is_finite(v.y) && Math::is_finite(v.z) && Math::is_finite(v.w);
+		}
+		case Variant::VECTOR4I:
+			return true;
+		case Variant::COLOR: {
+			const Color c = p_value;
+			return Math::is_finite(c.r) && Math::is_finite(c.g) && Math::is_finite(c.b) && Math::is_finite(c.a);
+		}
+		case Variant::RECT2: {
+			const Rect2 r = p_value;
+			return Math::is_finite(r.position.x) && Math::is_finite(r.position.y) && Math::is_finite(r.size.x) && Math::is_finite(r.size.y);
+		}
+		case Variant::QUATERNION: {
+			const Quaternion q = p_value;
+			return Math::is_finite(q.x) && Math::is_finite(q.y) && Math::is_finite(q.z) && Math::is_finite(q.w);
+		}
+		case Variant::PLANE: {
+			const Plane pl = p_value;
+			return Math::is_finite(pl.normal.x) && Math::is_finite(pl.normal.y) && Math::is_finite(pl.normal.z) && Math::is_finite(pl.d);
+		}
+		case Variant::AABB: {
+			const AABB box = p_value;
+			return Math::is_finite(box.position.x) && Math::is_finite(box.position.y) && Math::is_finite(box.position.z) && Math::is_finite(box.size.x) && Math::is_finite(box.size.y) && Math::is_finite(box.size.z);
+		}
+		case Variant::BASIS: {
+			const Basis b = p_value;
+			for (int i = 0; i < 3; i++) {
+				for (int j = 0; j < 3; j++) {
+					if (!Math::is_finite(b.rows[i][j])) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		case Variant::TRANSFORM2D: {
+			const Transform2D t = p_value;
+			for (int i = 0; i < 3; i++) {
+				for (int j = 0; j < 2; j++) {
+					if (!Math::is_finite(t.columns[i][j])) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		case Variant::TRANSFORM3D: {
+			const Transform3D t = p_value;
+			return _variant_is_finite(t.basis) && Math::is_finite(t.origin.x) && Math::is_finite(t.origin.y) && Math::is_finite(t.origin.z);
+		}
+		case Variant::PROJECTION: {
+			const Projection p = p_value;
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) {
+					if (!Math::is_finite(p.columns[i][j])) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		default:
+			return true;
+	}
+}
+
 void EditorMobileBridge::_set_property(const StringName &p_property, const String &p_text) {
+	Dictionary result;
+	result["type"] = "property_result";
+	result["path"] = String(p_property);
 	Object *object = _inspected_object();
 	if (!object) {
+		result["ok"] = false;
+		result["message"] = "Nenhum nó ou recurso selecionado.";
+		_emit_event(result);
 		return;
 	}
 	List<PropertyInfo> list;
@@ -597,22 +711,30 @@ void EditorMobileBridge::_set_property(const StringName &p_property, const Strin
 		}
 		const String text = p_text.strip_edges();
 		Variant value;
+		String error;
 		switch (info.type) {
 			case Variant::BOOL:
-				value = text == "true";
+				value = text == "true" || text == "1";
 				break;
 			case Variant::INT:
 				if (!text.is_valid_int()) {
-					return;
+					error = "Valor inteiro inválido.";
+					break;
 				}
 				value = text.to_int();
 				break;
-			case Variant::FLOAT:
+			case Variant::FLOAT: {
 				if (!text.is_valid_float()) {
-					return;
+					error = "Valor numérico inválido.";
+					break;
 				}
-				value = text.to_float();
-				break;
+				const double number = text.to_float();
+				if (!Math::is_finite(number)) {
+					error = "O valor precisa ser um número finito.";
+					break;
+				}
+				value = number;
+			} break;
 			case Variant::STRING:
 				value = p_text;
 				break;
@@ -624,19 +746,42 @@ void EditorMobileBridge::_set_property(const StringName &p_property, const Strin
 				break;
 			case Variant::COLOR:
 				if (!Color::html_is_valid(text)) {
-					return;
+					error = "Cor inválida. Use #rrggbb ou #rrggbbaa.";
+					break;
 				}
 				value = Color::html(text);
 				break;
 			default:
-				if (!_parse_variant(text, value) || (info.type != Variant::NIL && !Variant::can_convert_strict(value.get_type(), info.type))) {
-					return;
+				if (!_parse_variant(text, value)) {
+					error = "Formato de valor inválido.";
+					break;
+				}
+				if (info.type != Variant::NIL && !Variant::can_convert_strict(value.get_type(), info.type)) {
+					error = String("Tipo incompatível: esperado ") + Variant::get_type_name(info.type) + ".";
+					break;
+				}
+				if (!_variant_is_finite(value)) {
+					error = "O valor contém componentes infinitos ou inválidos.";
+					break;
 				}
 				break;
 		}
+		if (!error.is_empty()) {
+			result["ok"] = false;
+			result["message"] = error;
+			_emit_event(result);
+			return;
+		}
 		_assign_property(p_property, value);
+		result["ok"] = true;
+		result["message"] = String();
+		result["value"] = _variant_text(value);
+		_emit_event(result);
 		return;
 	}
+	result["ok"] = false;
+	result["message"] = "Propriedade não editável.";
+	_emit_event(result);
 }
 
 Window *EditorMobileBridge::_top_dialog() const {
@@ -862,38 +1007,139 @@ void EditorMobileBridge::_send_import_info(const String &p_path) {
 	_emit_event(event);
 }
 
+static String _control_options(Control *p_control) {
+	PackedStringArray parts;
+	if (OptionButton *option = Object::cast_to<OptionButton>(p_control)) {
+		for (int i = 0; i < option->get_item_count(); i++) {
+			parts.push_back(itos(i) + ":" + option->get_item_text(i));
+		}
+	} else if (ItemList *list = Object::cast_to<ItemList>(p_control)) {
+		for (int i = 0; i < list->get_item_count(); i++) {
+			parts.push_back(itos(i) + ":" + list->get_item_text(i));
+		}
+	} else if (Tree *tree = Object::cast_to<Tree>(p_control)) {
+		TreeItem *root = tree->get_root();
+		TreeItem *item = root ? root->get_first_child() : nullptr;
+		int index = 0;
+		while (item && index < 200) {
+			parts.push_back(itos(index) + ":" + item->get_text(0));
+			item = item->get_next();
+			index++;
+		}
+	}
+	String joined;
+	for (int i = 0; i < parts.size(); i++) {
+		if (i > 0) {
+			joined += ",";
+		}
+		joined += parts[i];
+	}
+	return joined;
+}
+
 void EditorMobileBridge::_collect_dock_buttons(Node *p_node, Array &r_items) {
 	for (int i = 0; i < p_node->get_child_count(); i++) {
 		Control *control = Object::cast_to<Control>(p_node->get_child(i));
 		if (!control || !control->is_visible_in_tree()) {
 			continue;
 		}
-		Button *button = Object::cast_to<Button>(control);
-		if (!button) {
-			_collect_dock_buttons(control, r_items);
-			continue;
-		}
 		if (r_items.size() >= 200) {
 			return;
 		}
-		String label = button->get_tooltip_text().get_slice("\n", 0);
-		if (label.is_empty()) {
-			label = button->get_text();
+		String kind;
+		String value;
+		String options;
+		String icon;
+		bool pressed = false;
+		bool disabled = false;
+		bool menu = false;
+		if (OptionButton *option = Object::cast_to<OptionButton>(control)) {
+			kind = "choice";
+			value = itos(option->get_selected());
+			options = _control_options(control);
+			disabled = option->is_disabled();
+		} else if (MenuButton *menu_button = Object::cast_to<MenuButton>(control)) {
+			kind = "menu";
+			menu = true;
+			disabled = menu_button->is_disabled();
+		} else if (CheckBox *check = Object::cast_to<CheckBox>(control)) {
+			kind = "bool";
+			value = check->is_pressed() ? "true" : "false";
+			pressed = check->is_pressed();
+			disabled = check->is_disabled();
+		} else if (CheckButton *check = Object::cast_to<CheckButton>(control)) {
+			kind = "bool";
+			value = check->is_pressed() ? "true" : "false";
+			pressed = check->is_pressed();
+			disabled = check->is_disabled();
+		} else if (Button *button = Object::cast_to<Button>(control)) {
+			kind = "button";
+			pressed = button->is_toggle_mode() && button->is_pressed();
+			disabled = button->is_disabled();
+			icon = _icon_key(button->get_button_icon());
+		} else if (SpinBox *spin = Object::cast_to<SpinBox>(control)) {
+			kind = "number";
+			value = String::num(spin->get_value());
+			disabled = !spin->is_editable();
+		} else if (Range *range = Object::cast_to<Range>(control)) {
+			kind = "number";
+			value = String::num(range->get_value());
+		} else if (LineEdit *line = Object::cast_to<LineEdit>(control)) {
+			kind = "text";
+			value = line->get_text();
+			disabled = line->is_editable() == false;
+		} else if (ItemList *list = Object::cast_to<ItemList>(control)) {
+			kind = "list";
+			options = _control_options(control);
+			Vector<int> selected = list->get_selected_items();
+			if (!selected.is_empty()) {
+				value = itos(selected[0]);
+			}
+		} else if (Tree *tree = Object::cast_to<Tree>(control)) {
+			kind = "list";
+			options = _control_options(control);
+			TreeItem *item = tree->get_selected();
+			TreeItem *root = tree->get_root();
+			if (item && root) {
+				int index = 0;
+				for (TreeItem *current = root->get_first_child(); current; current = current->get_next(), index++) {
+					if (current == item) {
+						value = itos(index);
+						break;
+					}
+				}
+			}
+		} else {
+			_collect_dock_buttons(control, r_items);
+			continue;
+		}
+		String label = control->get_tooltip_text().get_slice("\n", 0);
+		if (label.is_empty() && Object::cast_to<Button>(control)) {
+			label = Object::cast_to<Button>(control)->get_text();
+		}
+		if (label.is_empty() && Object::cast_to<LineEdit>(control)) {
+			label = Object::cast_to<LineEdit>(control)->get_placeholder();
 		}
 		if (label.is_empty()) {
-			label = button->get_accessibility_name();
+			label = control->get_accessibility_name();
+		}
+		if (label.is_empty()) {
+			label = String(control->get_name());
 		}
 		if (label.is_empty()) {
 			continue;
 		}
 		Dictionary item;
-		item["id"] = _id_of(button);
+		item["id"] = _id_of(control);
 		item["label"] = label;
-		item["text"] = button->get_text();
-		item["icon"] = _icon_key(button->get_button_icon());
-		item["pressed"] = button->is_toggle_mode() && button->is_pressed();
-		item["disabled"] = button->is_disabled();
-		item["menu"] = Object::cast_to<MenuButton>(button) != nullptr || Object::cast_to<OptionButton>(button) != nullptr;
+		item["text"] = Object::cast_to<Button>(control) ? Object::cast_to<Button>(control)->get_text() : value;
+		item["icon"] = icon;
+		item["pressed"] = pressed;
+		item["disabled"] = disabled;
+		item["menu"] = menu;
+		item["kind"] = kind;
+		item["value"] = value;
+		item["options"] = options;
 		r_items.push_back(item);
 	}
 }
@@ -1775,6 +2021,49 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 	} else if (cmd == "inspect_back") {
 		if (!inspect_path.is_empty()) {
 			inspect_path.resize(inspect_path.size() - 1);
+		}
+	} else if (cmd == "control_set") {
+		Control *control = Object::cast_to<Control>(_object_from(path));
+		const String text = p_command.get("text", value);
+		if (control) {
+			if (OptionButton *option = Object::cast_to<OptionButton>(control)) {
+				const int index = text.to_int();
+				option->select(index);
+				option->emit_signal(SNAME("item_selected"), index);
+			} else if (CheckButton *check = Object::cast_to<CheckButton>(control)) {
+				const bool state = text == "true";
+				check->set_pressed(state);
+				check->emit_signal(SNAME("toggled"), state);
+			} else if (CheckBox *check = Object::cast_to<CheckBox>(control)) {
+				const bool state = text == "true";
+				check->set_pressed(state);
+				check->emit_signal(SNAME("toggled"), state);
+			} else if (SpinBox *spin = Object::cast_to<SpinBox>(control)) {
+				spin->set_value(text.to_float());
+			} else if (Range *range = Object::cast_to<Range>(control)) {
+				range->set_value(text.to_float());
+			} else if (LineEdit *line = Object::cast_to<LineEdit>(control)) {
+				line->set_text(text);
+				line->emit_signal(SNAME("text_submitted"), text);
+			} else if (ItemList *list = Object::cast_to<ItemList>(control)) {
+				const int index = text.to_int();
+				list->deselect_all();
+				if (index >= 0 && index < list->get_item_count()) {
+					list->select(index);
+					list->emit_signal(SNAME("item_selected"), index);
+				}
+			} else if (Tree *tree = Object::cast_to<Tree>(control)) {
+				const int index = text.to_int();
+				TreeItem *root = tree->get_root();
+				TreeItem *item = root ? root->get_first_child() : nullptr;
+				for (int i = 0; item && i < index; i++) {
+					item = item->get_next();
+				}
+				if (item) {
+					tree->set_selected(item);
+					tree->emit_signal(SNAME("item_selected"));
+				}
+			}
 		}
 	} else if (cmd == "res_options") {
 		const String hint = p_command.get("hint", "Resource");

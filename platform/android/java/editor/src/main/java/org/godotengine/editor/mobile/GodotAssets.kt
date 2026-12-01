@@ -23,7 +23,7 @@ object GodotAssets {
 		"Control", "Timer", "CollisionShape2D", "CollisionShape3D", "CharacterBody2D",
 		"CharacterBody3D", "RigidBody2D", "RigidBody3D", "StaticBody2D", "StaticBody3D", "Area2D",
 		"Area3D", "Sprite2D", "AnimatedSprite2D", "DirectionalLight3D", "OmniLight3D", "SpotLight3D",
-		"MeshInstance3D", "ColorRect", "TextureRect",
+		"MeshInstance3D", "ColorRect", "TextureRect", "Server", "Copy", "Output", "SpinBox",
 	)
 
 	fun fileIcon(file: File): String {

@@ -77,6 +77,20 @@ private fun godotColor(text: String, fallback: Color): Color {
 	}
 }
 
+private fun isFiniteNumber(text: String): Boolean {
+	val parsed = text.trim().toDoubleOrNull() ?: return false
+	return parsed.isFinite()
+}
+
+private fun isIntegerNumber(text: String): Boolean = text.trim().toLongOrNull() != null
+
+private fun numericError(kind: String, text: String): String? = when {
+	text.isBlank() -> "Informe um valor numérico."
+	kind == "int" && !isIntegerNumber(text) -> "Use um número inteiro válido."
+	kind == "float" && !isFiniteNumber(text) -> "Use um número válido (sem infinito ou NaN)."
+	else -> null
+}
+
 private val colorPalette = listOf(
 	"#ffffff", "#d6d6d6", "#9a9a9a", "#5a5a5a", "#292929", "#000000",
 	"#478cbf", "#6fb3e0", "#2a5f8a", "#73d680", "#4caf50", "#2e7d32",
@@ -147,6 +161,7 @@ fun InspectorPanel(state: EditorState, bridge: MobileBridge?) {
 						"group" -> InspectorHeader(prettyName(property.name), category = false)
 						else -> PropertyEditor(
 							property = property,
+							externalError = bridge?.propertyErrors?.get(property.name).orEmpty(),
 							bridge = bridge,
 							onPickNode = { pickNodeFor = property.name },
 							onPickPath = { pickPathFor = property.name },
@@ -252,6 +267,7 @@ private fun InspectorHeader(text: String, category: Boolean) {
 @Composable
 private fun PropertyEditor(
 	property: NodeProperty,
+	externalError: String = "",
 	bridge: MobileBridge?,
 	onPickNode: () -> Unit,
 	onPickPath: () -> Unit,
@@ -288,19 +304,24 @@ private fun PropertyEditor(
 			)
 			"int", "float" -> {
 				var text by remember(property.name, property.value) { mutableStateOf(property.value) }
+				val localError = numericError(property.kind, text)
+				val shownError = localError ?: externalError
 				GTextField(
 					value = text,
 					onValueChange = { text = it },
 					enabled = !readonly,
-					keyboardType = KeyboardType.Number,
+					keyboardType = if (property.kind == "int") KeyboardType.Number else KeyboardType.Decimal,
 					modifier = Modifier.fillMaxWidth(),
 					trailing = {
-						if (text != property.value) {
+						if (localError == null && text != property.value) {
 							GIconButton("GuiChecked", "Aplicar", size = 26, iconSize = 14, onClick = { send(text) })
 						}
 					},
-					onDone = { send(text) },
+					onDone = { if (localError == null) send(text) },
 				)
+				if (shownError.isNotEmpty()) {
+					GText(shownError, color = GodotColors.danger, size = 10, modifier = Modifier.padding(top = 3.dp))
+				}
 			}
 			"enum", "enum_text" -> {
 				val options = if (property.kind == "enum_text") {
@@ -349,6 +370,11 @@ private fun PropertyEditor(
 				var values by remember(property.name, property.value) {
 					mutableStateOf(property.components.ifEmpty { listOf(property.value) })
 				}
+				val invalidIndex = values.indexOfFirst { !isFiniteNumber(it) }
+				val shownError = when {
+					invalidIndex >= 0 -> "Componente ${labels.getOrElse(invalidIndex) { "V$invalidIndex" }} inválido: use um número finito."
+					else -> externalError
+				}
 				Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
 					values.forEachIndexed { index, component ->
 						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,13 +383,16 @@ private fun PropertyEditor(
 								value = component,
 								onValueChange = { next -> values = values.toMutableList().also { it[index] = next } },
 								enabled = !readonly,
-								keyboardType = KeyboardType.Number,
+								keyboardType = KeyboardType.Decimal,
 								modifier = Modifier.weight(1f),
-								onDone = { send("(" + values.joinToString(", ") + ")") },
+								onDone = { if (values.all { isFiniteNumber(it) }) send("(" + values.joinToString(", ") + ")") },
 							)
 						}
 					}
-					if (values.joinToString(", ") != property.components.joinToString(", ")) {
+					if (shownError.isNotEmpty()) {
+						GText(shownError, color = GodotColors.danger, size = 10)
+					}
+					if (invalidIndex < 0 && values.joinToString(", ") != property.components.joinToString(", ")) {
 						GButton("Aplicar vetor", icon = "GuiChecked", selected = true, height = 32, onClick = {
 							send("(" + values.joinToString(", ") + ")")
 						})
@@ -431,6 +460,9 @@ private fun PropertyEditor(
 					onDone = { send(text) },
 				)
 			}
+		}
+		if (externalError.isNotEmpty() && property.kind != "int" && property.kind != "float" && property.kind != "vector") {
+			GText(externalError, color = GodotColors.danger, size = 10, modifier = Modifier.padding(top = 4.dp))
 		}
 	}
 	GDivider()

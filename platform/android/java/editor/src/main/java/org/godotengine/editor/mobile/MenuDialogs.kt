@@ -139,7 +139,10 @@ private fun dockSubtitle(kind: String): String = when (kind) {
 	"search" -> "Buscar nos arquivos"
 	"mesh_library" -> "Biblioteca de malhas"
 	"preloader" -> "Recursos pré-carregados"
-	else -> "Painel do editor"
+	"gridmap" -> "Mapa de blocos 3D"
+	"replication" -> "Replicação multijogador"
+	"openxr" -> "Mapa de ações OpenXR"
+	else -> "Controles do painel"
 }
 
 @Composable

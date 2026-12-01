@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,8 +96,7 @@ fun DockScreen(
 		"spriteframes" -> SpriteFramesDockPanel(dock, bridge, onClose)
 		"shader" -> ShaderDockPanel(dock, bridge, onClose)
 		"search" -> SearchDockPanel(dock, state, bridge, onClose, onScript)
-		"mesh_library", "preloader", "other" -> GenericDockPanel(dock, bridge, onClose)
-		else -> UnsupportedDockPanel(dock, onClose)
+		else -> GenericDockPanel(dock, bridge, onClose)
 	}
 }
 
@@ -776,76 +776,190 @@ private fun SearchDockPanel(
 	}
 }
 
+private fun parseChoices(raw: String): List<Pair<String, String>> =
+	raw.split(",").mapNotNull { entry ->
+		val split = entry.indexOf(':')
+		if (split <= 0) null else entry.substring(0, split).trim() to entry.substring(split + 1)
+	}
+
 @Composable
-private fun GenericDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
-	LaunchedEffect(dock.id) { bridge?.requestDockGeneric(dock.id) }
-	val generic = bridge?.dockGeneric
-	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
-		DockHeader(dock.title.ifEmpty { "Painel" }, dock.icon, onClose) {
-			GIconButton("Reload", "Atualizar painel", size = 32, iconSize = 15, onClick = { bridge?.requestDockGeneric(dock.id) })
-		}
-		if (generic == null || generic.items.isEmpty()) {
-			EmptyHint("Este painel não expõe controles para o celular. Use as abas Cena, Inspetor, Arquivos e Scripts.")
-			return@Column
-		}
-		LazyColumn(Modifier.fillMaxSize()) {
-			items(generic.items, key = { it.id }) { item ->
+private fun ControlChoiceDialog(
+	title: String,
+	options: List<Pair<String, String>>,
+	current: String,
+	onPick: (String) -> Unit,
+	onDismiss: () -> Unit,
+) {
+	GDialog(title, onDismiss) {
+		LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+			items(options, key = { it.first }) { option ->
 				Row(
-					Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 12.dp, vertical = 8.dp),
+					Modifier.fillMaxWidth()
+						.background(if (option.first == current) GodotColors.selection else androidx.compose.ui.graphics.Color.Transparent)
+						.gClickable { onPick(option.first) }
+						.padding(horizontal = 10.dp, vertical = 11.dp),
 					verticalAlignment = Alignment.CenterVertically,
 					horizontalArrangement = Arrangement.spacedBy(8.dp),
 				) {
-					if (item.icon.isNotEmpty()) {
-						GodotIcon(item.icon, Modifier.size(16.dp), if (item.disabled) 0.35f else 1f)
-					} else {
-						GodotIcon("Button", Modifier.size(16.dp), 0.7f)
-					}
-					GText(
-						item.label.ifEmpty { item.text },
-						Modifier.weight(1f),
-						color = if (item.disabled) GodotColors.textDisabled else GodotColors.text,
-						size = 12,
-						maxLines = 2,
-						overflow = TextOverflow.Ellipsis,
-					)
-					GChip(
-						if (item.menu) "Menu" else if (item.pressed) "Ativo" else "Ação",
-						selected = item.pressed,
-						enabled = !item.disabled,
-						onClick = {
-							if (item.menu) {
-								bridge?.send("menu", "button/${item.id}")
-							} else {
-								bridge?.send("button", item.id)
-							}
-							bridge?.requestDockGeneric(dock.id)
-						},
-					)
+					GText(option.second, Modifier.weight(1f), size = 13, maxLines = 2, overflow = TextOverflow.Ellipsis)
+					if (option.first == current) GodotIcon("GuiChecked", Modifier.size(14.dp))
 				}
-				GDivider()
 			}
 		}
 	}
 }
 
 @Composable
-private fun UnsupportedDockPanel(dock: DockItem, onClose: () -> Unit) {
+private fun GenericDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	LaunchedEffect(dock.id) { bridge?.requestDockGeneric(dock.id) }
+	LaunchedEffect(bridge?.state?.selected) { bridge?.requestDockGeneric(dock.id) }
+	val generic = bridge?.dockGeneric
+	var choice by remember { mutableStateOf<ToolbarItem?>(null) }
 	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
-		DockHeader(dock.title.ifEmpty { "Painel" }, dock.icon, onClose)
-		Column(
-			Modifier.fillMaxSize().padding(28.dp),
-			horizontalAlignment = Alignment.CenterHorizontally,
-			verticalArrangement = Arrangement.Center,
-		) {
-			GodotIcon(dock.icon.ifEmpty { "EditorDock" }, Modifier.size(44.dp), 0.8f)
-			Spacer(Modifier.height(14.dp))
-			GText(dock.title.ifEmpty { "Painel" }, size = 15, weight = FontWeight.SemiBold)
-			Spacer(Modifier.height(6.dp))
-			GText(
-				"Este painel é específico do editor de desktop e não tem versão para celular. Use as abas Cena, Inspetor, Arquivos, Scripts e Saída para editar o projeto.",
-				color = GodotColors.textDim,
-				size = 12,
-			)
+		DockHeader(dock.title.ifEmpty { "Painel" }, dock.icon, onClose) {
+			GIconButton("UndoRedo", "Desfazer", size = 32, iconSize = 15, onClick = {
+				bridge?.send("undo")
+				bridge?.requestDockGeneric(dock.id)
+			})
+			GIconButton("Redo", "Refazer", size = 32, iconSize = 15, onClick = {
+				bridge?.send("redo")
+				bridge?.requestDockGeneric(dock.id)
+			})
+			GIconButton("Save", "Salvar cena", size = 32, iconSize = 15, onClick = { bridge?.send("save") })
+			GIconButton("Reload", "Atualizar painel", size = 32, iconSize = 15, onClick = { bridge?.requestDockGeneric(dock.id) })
 		}
+		val items = generic?.items.orEmpty()
+		if (items.isEmpty()) {
+			Column(
+				Modifier.fillMaxWidth().padding(18.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+				verticalArrangement = Arrangement.spacedBy(10.dp),
+			) {
+				GodotIcon(dock.icon.ifEmpty { "EditorDock" }, Modifier.size(38.dp), 0.75f)
+				GText(dock.title.ifEmpty { "Painel" }, size = 14, weight = FontWeight.SemiBold)
+				GText(
+					"Este painel está ativo. No momento não há controles visíveis (por exemplo, nenhum item selecionado). Selecione um objeto na cena e toque em Atualizar.",
+					color = GodotColors.textDim,
+					size = 11,
+				)
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					GButton("Atualizar", icon = "Reload", height = 34, onClick = { bridge?.requestDockGeneric(dock.id) })
+					GButton("Desfazer", icon = "UndoRedo", height = 34, onClick = {
+						bridge?.send("undo")
+						bridge?.requestDockGeneric(dock.id)
+					})
+					GButton("Refazer", icon = "Redo", height = 34, onClick = {
+						bridge?.send("redo")
+						bridge?.requestDockGeneric(dock.id)
+					})
+				}
+			}
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(items, key = { it.id }) { item ->
+				val tint = if (item.disabled) GodotColors.textDisabled else GodotColors.text
+				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 12.dp, vertical = 8.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						if (item.icon.isNotEmpty()) {
+							GodotIcon(item.icon, Modifier.size(16.dp), if (item.disabled) 0.35f else 1f)
+						} else {
+							GodotIcon(
+								when (item.kind) {
+									"text" -> "Edit"
+									"number" -> "SpinBox"
+									"bool" -> "CheckBox"
+									"choice", "list" -> "GuiTreeArrowDown"
+									else -> "Button"
+								},
+								Modifier.size(16.dp),
+								if (item.disabled) 0.35f else 0.8f,
+							)
+						}
+						GText(
+							item.label.ifEmpty { item.text },
+							Modifier.weight(1f),
+							color = tint,
+							size = 12,
+							maxLines = 2,
+							overflow = TextOverflow.Ellipsis,
+						)
+					}
+					if (item.kind == "text" || item.kind == "number") {
+						var text by remember(item.id, item.value) { mutableStateOf(item.value) }
+						val invalidNumber = item.kind == "number" && (text.trim().toDoubleOrNull()?.isFinite() != true)
+						Row(
+							Modifier.fillMaxWidth().padding(top = 6.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(6.dp),
+						) {
+							GTextField(
+								text,
+								{ text = it },
+								enabled = !item.disabled,
+								keyboardType = if (item.kind == "number") KeyboardType.Number else KeyboardType.Text,
+								modifier = Modifier.weight(1f),
+							)
+							GIconButton("GuiChecked", "Aplicar", size = 32, iconSize = 15, enabled = !item.disabled && !invalidNumber && text != item.value, onClick = {
+								bridge?.send("control_set", text, mapOf("path" to item.id, "text" to text))
+								bridge?.requestDockGeneric(dock.id)
+							})
+						}
+						if (invalidNumber) {
+							GText("Use um número finito.", color = GodotColors.danger, size = 10, modifier = Modifier.padding(top = 3.dp))
+						}
+					} else if (item.kind == "bool") {
+						Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+							GCheckbox(
+								checked = item.value == "true" || item.pressed,
+								enabled = !item.disabled,
+								onChange = { state ->
+									val text = state.toString()
+									bridge?.send("control_set", text, mapOf("path" to item.id, "text" to text))
+									bridge?.requestDockGeneric(dock.id)
+								},
+							)
+						}
+					} else if (item.kind == "choice" || item.kind == "list") {
+						val options = parseChoices(item.options)
+						val selected = options.firstOrNull { it.first == item.value }?.second
+						GButton(
+							selected ?: item.value.ifEmpty { "Escolher…" },
+							icon = "GuiTreeArrowDown",
+							height = 32,
+							enabled = !item.disabled,
+							onClick = { choice = item },
+							modifier = Modifier.padding(top = 6.dp),
+						)
+					} else {
+						Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+							GChip(
+								if (item.menu) "Menu" else if (item.pressed) "Ativo" else "Ação",
+								selected = item.pressed,
+								enabled = !item.disabled,
+								onClick = {
+									if (item.menu) bridge?.send("menu", "button/${item.id}") else bridge?.send("button", item.id)
+									bridge?.requestDockGeneric(dock.id)
+								},
+							)
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+	choice?.let { item ->
+		ControlChoiceDialog(
+			title = item.label.ifEmpty { "Escolher valor" },
+			options = parseChoices(item.options),
+			current = item.value,
+			onPick = { index ->
+				choice = null
+				bridge?.send("control_set", index, mapOf("path" to item.id, "text" to index))
+				bridge?.requestDockGeneric(dock.id)
+			},
+			onDismiss = { choice = null },
+		)
 	}
 }

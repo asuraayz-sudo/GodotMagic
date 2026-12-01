@@ -267,6 +267,8 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	var showSuggest by remember { mutableStateOf(false) }
 	var showIssues by remember { mutableStateOf(false) }
 	var confirmClose by remember { mutableStateOf(false) }
+	var undoStack by remember(res) { mutableStateOf<List<TextFieldValue>>(emptyList()) }
+	var redoStack by remember(res) { mutableStateOf<List<TextFieldValue>>(emptyList()) }
 	var completionTrigger by remember { mutableIntStateOf(0) }
 	var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
 	var lastChecked by remember { mutableStateOf("") }
@@ -294,12 +296,35 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		)
 	}
 
+	fun pushHistory(previous: TextFieldValue) {
+		if (previous.text == value.text) return
+		undoStack = (undoStack + previous).takeLast(200)
+		redoStack = emptyList()
+	}
+
+	fun undoEdit() {
+		val previous = undoStack.lastOrNull() ?: return
+		redoStack = redoStack + value
+		undoStack = undoStack.dropLast(1)
+		value = previous
+		showSuggest = false
+	}
+
+	fun redoEdit() {
+		val next = redoStack.lastOrNull() ?: return
+		undoStack = undoStack + value
+		redoStack = redoStack.dropLast(1)
+		value = next
+		showSuggest = false
+	}
+
 	fun insertSuggestion(option: CompletionOption) {
 		val insert = option.insert.ifEmpty { option.display }
 		val cursor = value.selection.end.coerceIn(0, value.text.length)
 		val before = value.text.substring(0, cursor)
 		val start = before.indexOfLast { !(it.isLetterOrDigit() || it == '_') } + 1
 		val next = value.text.substring(0, start) + insert + value.text.substring(cursor)
+		pushHistory(value)
 		value = TextFieldValue(next, TextRange((start + insert.length).coerceIn(0, next.length)))
 		showSuggest = false
 	}
@@ -309,6 +334,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		val start = minOf(sel.start, sel.end).coerceIn(0, value.text.length)
 		val end = maxOf(sel.start, sel.end).coerceIn(0, value.text.length)
 		val next = value.text.substring(0, start) + insert + value.text.substring(end)
+		pushHistory(value)
 		value = TextFieldValue(next, TextRange((start + insert.length).coerceIn(0, next.length)))
 	}
 
@@ -335,9 +361,13 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 			if (prevLine.trimEnd().endsWith(":")) indent += "\t"
 			if (indent.isNotEmpty()) {
 				val result = text.substring(0, cursor) + indent + text.substring(cursor)
+				pushHistory(value)
 				value = TextFieldValue(result, TextRange((cursor + indent.length).coerceIn(0, result.length)))
 				return
 			}
+		}
+		if (text != old) {
+			pushHistory(value)
 		}
 		value = next
 		// Autocomplete automático ao digitar palavras ou após um ponto.
@@ -355,6 +385,8 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		if (loadedFile != null && loadedFile.path == res && !loaded) {
 			original = loadedFile.text
 			value = TextFieldValue(loadedFile.text)
+			undoStack = emptyList()
+			redoStack = emptyList()
 			loaded = true
 		}
 	}
@@ -404,6 +436,8 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 			if (issues.isNotEmpty()) {
 				GIconButton("Error", "${issues.size} erros", size = 38, iconSize = 17, tint = GodotColors.danger, onClick = { showIssues = true })
 			}
+			GIconButton("UndoRedo", "Desfazer", size = 38, iconSize = 17, enabled = undoStack.isNotEmpty(), onClick = { undoEdit() })
+			GIconButton("Redo", "Refazer", size = 38, iconSize = 17, enabled = redoStack.isNotEmpty(), onClick = { redoEdit() })
 			GIconButton("Search", "Autocompletar", size = 38, iconSize = 17, onClick = { requestCompletion() })
 			GIconButton(
 				"Save",

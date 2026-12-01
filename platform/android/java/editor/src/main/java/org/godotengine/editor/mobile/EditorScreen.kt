@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +58,17 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	var openedMain by remember { mutableStateOf(false) }
 	var openDock by remember { mutableStateOf<DockItem?>(null) }
 	var showSettings by remember { mutableStateOf(false) }
+	var showMcp by remember { mutableStateOf(false) }
+	val mcp = remember(bridge) { McpServer { bridge } }
 
 	LaunchedEffect(bridge) {
 		bridge?.resetIcons()
 		bridge?.requestIcons(GodotAssets.themeIcons)
 		bridge?.send("node_types")
+		if (bridge != null && !mcp.running) mcp.start(8765)
+	}
+	DisposableEffect(bridge) {
+		onDispose { mcp.stop() }
 	}
 	LaunchedEffect(state.ready, state.scene) {
 		if (state.ready && state.scene.isEmpty() && !openedMain && File(state.project, "main.tscn").isFile) {
@@ -102,6 +109,11 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 
 	if (showSettings) {
 		ProjectSettingsScreen(bridge) { showSettings = false }
+		return
+	}
+
+	if (showMcp) {
+		McpScreen(mcp) { showMcp = false }
 		return
 	}
 
@@ -204,6 +216,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 			onDismiss = { moreMenu = false },
 			onDocks = { moreMenu = false; tab = EditorTab.DOCKS },
 			onSettings = { moreMenu = false; showSettings = true },
+			onMcp = { moreMenu = false; showMcp = true },
 			onRescan = { moreMenu = false; bridge?.send("rescan") },
 			onMainMenu = { moreMenu = false; mainMenu = true },
 			onLeave = { moreMenu = false; leaving = true },
@@ -485,6 +498,7 @@ private fun MoreMenuDialog(
 	onDismiss: () -> Unit,
 	onDocks: () -> Unit,
 	onSettings: () -> Unit,
+	onMcp: () -> Unit,
 	onRescan: () -> Unit,
 	onMainMenu: () -> Unit,
 	onLeave: () -> Unit,
@@ -493,6 +507,7 @@ private fun MoreMenuDialog(
 		Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
 			MoreItem("EditorDock", "Painéis da Godot", onDocks)
 			MoreItem("Tools", "Configurações do projeto", onSettings)
+			MoreItem("Server", "MCP local (ferramentas de IA)", onMcp)
 			MoreItem("Reload", "Atualizar arquivos", onRescan)
 			MoreItem("MenuButton", "Menu principal", onMainMenu)
 			GDivider(Modifier.padding(vertical = 4.dp))

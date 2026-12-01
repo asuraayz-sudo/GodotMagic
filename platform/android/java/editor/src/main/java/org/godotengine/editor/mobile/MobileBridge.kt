@@ -36,6 +36,9 @@ data class ToolbarItem(
 	val pressed: Boolean,
 	val disabled: Boolean,
 	val menu: Boolean,
+	val kind: String = "button",
+	val value: String = "",
+	val options: String = "",
 )
 
 data class NodeProperty(
@@ -286,6 +289,15 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var projectSettings by mutableStateOf<List<ProjectSetting>>(emptyList())
 		private set
 
+	var propertyErrors by mutableStateOf<Map<String, String>>(emptyMap())
+		private set
+
+	fun clearPropertyError(path: String) {
+		if (propertyErrors.containsKey(path)) {
+			propertyErrors = propertyErrors - path
+		}
+	}
+
 	private val commands = ConcurrentLinkedQueue<String>()
 	private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -384,7 +396,12 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	@UsedByGodot
 	fun publishState(raw: String) {
 		val parsed = runCatching { parseState(JSONObject(raw)) }.getOrNull() ?: return
-		mainHandler.post { state = parsed }
+		mainHandler.post {
+			if (parsed.selected != state.selected || parsed.scene != state.scene) {
+				propertyErrors = emptyMap()
+			}
+			state = parsed
+		}
 	}
 
 	@UsedByGodot
@@ -665,9 +682,21 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 							pressed = item.optBoolean("pressed"),
 							disabled = item.optBoolean("disabled"),
 							menu = item.optBoolean("menu"),
+							kind = item.optString("kind", "button"),
+							value = item.optString("value"),
+							options = item.optString("options"),
 						)
 					},
 				)
+			}
+			"property_result" -> {
+				val path = json.optString("path")
+				if (path.isEmpty()) return
+				if (json.optBoolean("ok")) {
+					if (propertyErrors.containsKey(path)) propertyErrors = propertyErrors - path
+				} else {
+					propertyErrors = propertyErrors + (path to json.optString("message", "Valor inválido."))
+				}
 			}
 			"project_settings" -> {
 				projectSettings = json.optJSONArray("items").mapObjects { item ->
@@ -730,6 +759,9 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 				pressed = item.optBoolean("pressed"),
 				disabled = item.optBoolean("disabled"),
 				menu = item.optBoolean("menu"),
+				kind = item.optString("kind", "button"),
+				value = item.optString("value"),
+				options = item.optString("options"),
 			)
 		},
 		tabs = json.optJSONArray("tabs").mapObjects { tab ->
