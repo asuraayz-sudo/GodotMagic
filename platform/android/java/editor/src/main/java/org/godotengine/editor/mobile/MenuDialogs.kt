@@ -1,0 +1,188 @@
+package org.godotengine.editor.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+private data class MainMenuEntry(val id: String, val title: String, val icon: String)
+
+private val mainMenus = listOf(
+	MainMenuEntry("main/scene", "Cena", "PackedScene"),
+	MainMenuEntry("main/project", "Projeto", "ProjectList"),
+	MainMenuEntry("main/debug", "Depuração", "Debug"),
+	MainMenuEntry("main/editor", "Editor", "Tools"),
+	MainMenuEntry("main/help", "Ajuda", "Info"),
+)
+
+@Composable
+fun MainMenuDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+	GDialog("Menu principal", onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+			mainMenus.forEach { entry ->
+				Row(
+					Modifier.fillMaxWidth().gClickable { onPick(entry.id) }.padding(horizontal = 8.dp, vertical = 11.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+				) {
+					GodotIcon(entry.icon, Modifier.size(18.dp))
+					GText(entry.title, size = 14)
+				}
+			}
+		}
+	}
+}
+
+@Composable
+fun EngineMenuDialog(
+	menu: MenuState,
+	onOpenSubmenu: (String) -> Unit,
+	onActivate: (String, Int) -> Unit,
+	onBack: (String) -> Unit,
+	onDismiss: () -> Unit,
+) {
+	val canGoBack = menu.id.count { it == '/' } >= 2
+	GDialog("Menu", onDismiss) {
+		Column {
+			if (canGoBack) {
+				Row(
+					Modifier.fillMaxWidth().gClickable { onBack(menu.id.substringBeforeLast('/')) }
+						.padding(horizontal = 8.dp, vertical = 10.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(10.dp),
+				) {
+					GodotIcon("ArrowLeft", Modifier.size(16.dp))
+					GText("Voltar", color = GodotColors.textDim, size = 13)
+				}
+				GDivider()
+			}
+			LazyColumn(Modifier.heightIn(max = 460.dp)) {
+				items(menu.items, key = { "${menu.id}/${it.index}" }) { item ->
+					if (item.separator) {
+						GDivider(Modifier.padding(vertical = 4.dp))
+					} else {
+						Row(
+							Modifier
+								.fillMaxWidth()
+								.gClickable(enabled = !item.disabled) {
+									if (item.submenu) onOpenSubmenu("${menu.id}/${item.index}")
+									else onActivate(menu.id, item.index)
+								}
+								.padding(horizontal = 8.dp, vertical = 10.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(10.dp),
+						) {
+							if (item.icon.isNotEmpty()) {
+								GodotIcon(item.icon, Modifier.size(16.dp), if (item.disabled) 0.35f else 1f)
+							} else {
+								Spacer(Modifier.width(16.dp))
+							}
+							GText(
+								item.text,
+								Modifier.weight(1f),
+								color = if (item.disabled) GodotColors.textDisabled else GodotColors.text,
+								size = 13,
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+							)
+							if (item.checkable && item.checked) {
+								GodotIcon("GuiChecked", Modifier.size(15.dp))
+							}
+							if (item.submenu) {
+								GodotIcon("ArrowRight", Modifier.size(14.dp), 0.7f)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+@Composable
+fun DocksPanel(bridge: MobileBridge?, onOpen: (DockItem) -> Unit) {
+	val docks = bridge?.docks.orEmpty()
+	Column(Modifier.fillMaxWidth()) {
+		Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+			Column(Modifier.weight(1f)) {
+				GText("Painéis da Godot", size = 14, weight = FontWeight.SemiBold)
+				GText("Abra qualquer dock original do editor.", color = GodotColors.textDim, size = 11)
+			}
+			GIconButton("Reload", "Atualizar painéis", onClick = { bridge?.send("docks") })
+		}
+		GDivider()
+		if (docks.isEmpty()) {
+			Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+				GText("Carregando painéis…", color = GodotColors.textDim, size = 12)
+			}
+		} else {
+			LazyColumn(Modifier.fillMaxWidth()) {
+				items(docks, key = { it.id }) { dock ->
+					Row(
+						Modifier.fillMaxWidth().gClickable { onOpen(dock) }.padding(horizontal = 12.dp, vertical = 12.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(12.dp),
+					) {
+						GodotIcon(dock.icon.ifEmpty { "EditorDock" }, Modifier.size(18.dp))
+						GText(dock.title.ifEmpty { "Painel" }, Modifier.weight(1f), size = 13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						GodotIcon("ArrowRight", Modifier.size(14.dp), 0.7f)
+					}
+				}
+			}
+		}
+	}
+}
+
+@Composable
+fun NodePickerDialog(
+	title: String,
+	nodes: List<SceneNode>,
+	onPick: (SceneNode) -> Unit,
+	onDismiss: () -> Unit,
+) {
+	var query by remember { mutableStateOf("") }
+	val matches = nodes.filter { it.name.contains(query, ignoreCase = true) || it.type.contains(query, ignoreCase = true) }
+	GDialog(title, onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			GTextField(query, { query = it }, placeholder = "Filtrar nós", modifier = Modifier.fillMaxWidth())
+			if (matches.isEmpty()) {
+				GText("Nenhum nó encontrado.", color = GodotColors.textDim, size = 12, modifier = Modifier.padding(8.dp))
+			} else {
+				LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).background(GodotColors.input)) {
+					items(matches, key = { it.id }) { node ->
+						Row(
+							Modifier.fillMaxWidth().gClickable { onPick(node) }
+								.padding(start = (8 + node.depth.coerceAtMost(8) * 12).dp, top = 9.dp, bottom = 9.dp, end = 8.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+						) {
+							GodotIcon(node.type, Modifier.size(16.dp))
+							GText(node.name, Modifier.weight(1f), size = 13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							GText(node.type, color = GodotColors.textDim, size = 10, maxLines = 1)
+						}
+					}
+				}
+			}
+		}
+	}
+}

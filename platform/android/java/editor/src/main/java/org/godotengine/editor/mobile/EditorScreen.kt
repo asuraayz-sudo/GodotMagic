@@ -3,20 +3,33 @@ package org.godotengine.editor.mobile
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
@@ -24,190 +37,431 @@ import androidx.compose.ui.unit.roundToIntRect
 import org.godotengine.editor.BaseGodotEditor
 import java.io.File
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-	VIEW("Editor", Icons.Filled.ViewInAr),
-	SCENE("Cena", Icons.Filled.AccountTree),
-	INSPECTOR("Inspetor", Icons.Filled.Tune),
-	FILES("Arquivos", Icons.Filled.Folder),
+private enum class EditorTab(val label: String, val icon: String) {
+	VIEW("Vista", "2D"),
+	SCENE("Cena", "Node"),
+	INSPECTOR("Inspetor", "EditorInspector"),
+	FILES("Arquivos", "Filesystem"),
+	SCRIPT("Scripts", "Script"),
+	DOCKS("Painéis", "EditorDock"),
 }
 
 @Composable
 fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBounds: (IntRect) -> Unit) {
 	val state = bridge?.state ?: EditorState()
-	var tab by remember { mutableStateOf(Tab.VIEW) }
-	var mode by remember { mutableStateOf("2D") }
-	var tool by remember { mutableStateOf("select") }
-	var script by remember { mutableStateOf<File?>(null) }
+	var tab by remember { mutableStateOf(EditorTab.VIEW) }
+	var scriptFile by remember { mutableStateOf<File?>(null) }
 	var leaving by remember { mutableStateOf(false) }
+	var mainMenu by remember { mutableStateOf(false) }
+	var moreMenu by remember { mutableStateOf(false) }
 	var openedMain by remember { mutableStateOf(false) }
 
-	// Abre a cena principal e escolhe 2D/3D assim que o editor fica pronto.
+	LaunchedEffect(bridge) {
+		bridge?.resetIcons()
+		bridge?.requestIcons(GodotAssets.themeIcons)
+		bridge?.send("node_types")
+	}
 	LaunchedEffect(state.ready, state.scene) {
 		if (state.ready && state.scene.isEmpty() && !openedMain && File(state.project, "main.tscn").isFile) {
 			openedMain = true
 			bridge?.send("open", "res://main.tscn")
 		}
 	}
-	LaunchedEffect(state.scene) {
-		val rootType = state.nodes.firstOrNull()?.type ?: return@LaunchedEffect
-		mode = if (rootType.endsWith("3D")) "3D" else "2D"
-		tool = "select"
-		bridge?.send("screen", mode)
+	LaunchedEffect(state.dialog) {
+		if (state.dialog.isNotEmpty()) tab = EditorTab.VIEW
+	}
+	LaunchedEffect(state.panel) {
+		if (state.panel.isNotEmpty()) tab = EditorTab.VIEW
+	}
+	LaunchedEffect(tab) {
+		if (tab == EditorTab.DOCKS) bridge?.send("docks")
+	}
+	LaunchedEffect(bridge?.docks) {
+		bridge?.let { it.requestIcons(it.docks.map { dock -> dock.icon }) }
+	}
+	LaunchedEffect(state.nodes.map { it.type }.distinct()) {
+		bridge?.requestIcons(state.nodes.map { it.type }.distinct(), byClass = true)
 	}
 
-	val openScript = script
+	val openScript = scriptFile
 	if (openScript != null) {
-		Surface(Modifier.fillMaxSize()) {
-			ScriptScreen(openScript, onSaved = { bridge?.send("rescan") }, onClose = { script = null })
-		}
+		ScriptScreen(
+			file = openScript,
+			project = state.project,
+			bridge = bridge,
+			onClose = { scriptFile = null },
+		)
 		return
 	}
 
-	BackHandler { if (tab != Tab.VIEW) tab = Tab.VIEW else leaving = true }
+	BackHandler {
+		when {
+			tab != EditorTab.VIEW -> tab = EditorTab.VIEW
+			else -> leaving = true
+		}
+	}
 
 	BoxWithConstraints(Modifier.fillMaxSize()) {
 		val wide = maxWidth >= 720.dp
 		Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-			Surface {
-				TopRow(state, bridge, onBack = { leaving = true })
+			EditorTopBar(
+				state = state,
+				bridge = bridge,
+				onMenu = { mainMenu = true },
+				onMore = { moreMenu = true },
+				onBack = { leaving = true },
+			)
+			if (state.tabs.isNotEmpty()) {
+				SceneTabsRow(state, bridge)
 			}
 			Row(Modifier.weight(1f).fillMaxWidth()) {
 				if (wide) {
-					NavigationRail {
-						// No tablet a vista continua visível e um único painel abre ao lado.
-						Tab.entries.forEach { item ->
-							NavigationRailItem(
-								selected = tab == item,
-								onClick = { tab = item },
-								icon = { Icon(item.icon, null) },
-								label = { Text(item.label) },
-							)
-						}
-					}
+					EditorRail(tab) { tab = it }
 				}
 				Box(Modifier.weight(1f).fillMaxHeight()) {
-					// A área da vista fica transparente para a engine desenhar e receber o toque.
 					Column(Modifier.fillMaxSize()) {
-						Surface {
-							ToolRow(mode, tool, bridge, onMode = {
-								mode = it
-								tool = "select"
-								bridge?.send("screen", it)
-								bridge?.send("tool${it.lowercase()}", "select")
-							}, onTool = {
-								tool = it
-								bridge?.send("tool${mode.lowercase()}", it)
-							})
+						if (state.panel.isNotEmpty() || state.dialog.isNotEmpty()) {
+							NativeHeader(state) { bridge?.send("close_native") }
+						} else if (tab == EditorTab.VIEW || wide) {
+							ToolRow(state, bridge)
 						}
 						Box(
-							Modifier.weight(1f).fillMaxWidth()
-								.onGloballyPositioned { onViewportBounds(it.boundsInRoot().roundToIntRect()) }
+							Modifier
+								.weight(1f)
+								.fillMaxWidth()
+								.onGloballyPositioned { onViewportBounds(it.boundsInRoot().roundToIntRect()) },
 						) {
 							if (!state.ready) {
-								Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-									Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-										CircularProgressIndicator()
-										Spacer(Modifier.height(12.dp))
-										Text("Carregando o projeto…")
-									}
+								Box(Modifier.fillMaxSize().background(GodotColors.background), contentAlignment = Alignment.Center) {
+									GLoading("Abrindo o projeto…")
 								}
 							}
 						}
 					}
-					if (!wide && tab != Tab.VIEW) {
-						Surface(Modifier.fillMaxSize()) { Panel(tab, state, bridge, { tab = it }) { script = it } }
+					if (!wide && tab != EditorTab.VIEW) {
+						Box(Modifier.fillMaxSize().background(GodotColors.background)) {
+							PanelContent(tab, state, bridge, onTab = { tab = it }, onScript = { scriptFile = it })
+						}
 					}
 				}
-				if (wide && tab != Tab.VIEW) {
-					Surface(Modifier.width(340.dp).fillMaxHeight()) { Panel(tab, state, bridge, { tab = it }) { script = it } }
+				if (wide && tab != EditorTab.VIEW) {
+					Column(Modifier.width(370.dp).fillMaxHeight().background(GodotColors.base)) {
+						PanelContent(tab, state, bridge, onTab = { tab = it }, onScript = { scriptFile = it })
+					}
 				}
 			}
 			if (!wide) {
-				NavigationBar(windowInsets = WindowInsets(0)) {
-					Tab.entries.forEach { item ->
-						NavigationBarItem(
-							selected = tab == item,
-							onClick = { tab = item },
-							icon = { Icon(item.icon, null) },
-							label = { Text(item.label) },
-						)
-					}
-				}
+				BottomTabs(tab) { tab = it }
 			}
 		}
 	}
 
 	if (leaving) {
-		ConfirmDialog("Fechar projeto?", "As cenas abertas serão salvas.", "Salvar e sair", { leaving = false }) {
+		ConfirmDialog(
+			"Fechar projeto?",
+			"As cenas abertas serão salvas antes de sair.",
+			"Salvar e sair",
+			{ leaving = false },
+		) {
 			leaving = false
 			if (state.ready) bridge?.send("exit") else activity.closeProject()
 		}
 	}
-}
-
-@Composable
-private fun Panel(tab: Tab, state: EditorState, bridge: MobileBridge?, onTab: (Tab) -> Unit, onScript: (File) -> Unit) {
-	when (tab) {
-		Tab.SCENE -> ScenePanel(state, bridge) { onTab(Tab.INSPECTOR) }
-		Tab.INSPECTOR -> InspectorPanel(state, bridge)
-		Tab.FILES -> FilesPanel(state, bridge, onSceneOpened = { onTab(Tab.VIEW) }, onScript = onScript)
-		Tab.VIEW -> Unit
+	if (mainMenu) {
+		MainMenuDialog(
+			onPick = { id ->
+				mainMenu = false
+				bridge?.send("menu", id)
+			},
+			onDismiss = { mainMenu = false },
+		)
+	}
+	if (moreMenu) {
+		MoreMenuDialog(
+			onDismiss = { moreMenu = false },
+			onDocks = { moreMenu = false; tab = EditorTab.DOCKS },
+			onRescan = { moreMenu = false; bridge?.send("rescan") },
+			onMainMenu = { moreMenu = false; mainMenu = true },
+			onLeave = { moreMenu = false; leaving = true },
+		)
+	}
+	val activeBridge = bridge
+	val menu = activeBridge?.menu
+	if (activeBridge != null && menu != null) {
+		EngineMenuDialog(
+			menu = menu,
+			onOpenSubmenu = { id -> activeBridge.send("menu", id) },
+			onActivate = { id, index ->
+				activeBridge.send("menu_activate", id, mapOf("index" to index.toString()))
+				activeBridge.clearMenu()
+			},
+			onBack = { id -> activeBridge.send("menu", id) },
+			onDismiss = { activeBridge.clearMenu() },
+		)
 	}
 }
 
 @Composable
-private fun TopRow(state: EditorState, bridge: MobileBridge?, onBack: () -> Unit) {
-	var menu by remember { mutableStateOf(false) }
-	Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-		IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Projetos") }
-		Column(Modifier.weight(1f)) {
-			Text(state.name.ifEmpty { "GodotMagic" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-			Text(
-				state.scene.removePrefix("res://"),
-				style = MaterialTheme.typography.bodySmall,
+private fun PanelContent(
+	tab: EditorTab,
+	state: EditorState,
+	bridge: MobileBridge?,
+	onTab: (EditorTab) -> Unit,
+	onScript: (File) -> Unit,
+) {
+	when (tab) {
+		EditorTab.SCENE -> ScenePanel(state, bridge, onInspect = { onTab(EditorTab.INSPECTOR) })
+		EditorTab.INSPECTOR -> InspectorPanel(state, bridge)
+		EditorTab.FILES -> FilesPanel(state, bridge, onSceneOpened = { onTab(EditorTab.VIEW) }, onScript = onScript)
+		EditorTab.SCRIPT -> ScriptsPanel(state, bridge, onOpen = onScript)
+		EditorTab.DOCKS -> DocksPanel(bridge) { dock ->
+			bridge?.send("panel", dock.id)
+			onTab(EditorTab.VIEW)
+		}
+		EditorTab.VIEW -> Unit
+	}
+}
+
+@Composable
+private fun EditorTopBar(
+	state: EditorState,
+	bridge: MobileBridge?,
+	onMenu: () -> Unit,
+	onMore: () -> Unit,
+	onBack: () -> Unit,
+) {
+	Row(
+		Modifier.fillMaxWidth().height(54.dp).background(GodotColors.base).padding(horizontal = 4.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		GIconButton("MenuButton", "Menu", onClick = onMenu)
+		Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+			GText(
+				state.name.ifEmpty { "GodotMagic" },
+				size = 14,
+				weight = FontWeight.SemiBold,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+			)
+			GText(
+				state.scene.removePrefix("res://").ifEmpty { "Nenhuma cena aberta" },
+				color = GodotColors.textDim,
+				size = 10,
 				maxLines = 1,
 				overflow = TextOverflow.Ellipsis,
 			)
 		}
-		IconButton(onClick = { bridge?.send("undo") }) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer") }
-		IconButton(onClick = { bridge?.send("redo") }) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer") }
-		IconButton(onClick = { bridge?.send("save") }) { Icon(Icons.Filled.Save, "Salvar") }
-		FilledIconButton(onClick = { bridge?.send(if (state.playing) "stop" else "play") }, enabled = state.ready) {
-			Icon(
-				if (state.playing) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-				if (state.playing) "Parar" else "Testar cena",
-			)
+		GIconButton("Back", "Desfazer", size = 38, iconSize = 18, onClick = { bridge?.send("undo") })
+		GIconButton("Forward", "Refazer", size = 38, iconSize = 18, onClick = { bridge?.send("redo") })
+		GIconButton("Save", "Salvar", size = 38, iconSize = 18, onClick = { bridge?.send("save") })
+		GIconButton(
+			name = if (state.playing) "Stop" else "Play",
+			contentDescription = if (state.playing) "Parar" else "Testar",
+			size = 40,
+			iconSize = 20,
+			selected = state.playing,
+			enabled = state.ready,
+			onClick = { bridge?.send(if (state.playing) "stop" else "play") },
+		)
+		GIconButton("Tools", "Mais", size = 38, iconSize = 18, onClick = onMore)
+	}
+	GDivider()
+}
+
+@Composable
+private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
+	Row(
+		Modifier.fillMaxWidth().height(38.dp).background(GodotColors.surfaceLow)
+			.horizontalScroll(rememberScrollState()),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		state.tabs.forEachIndexed { index, sceneTab ->
+			Row(
+				Modifier
+					.height(38.dp)
+					.background(if (sceneTab.current) GodotColors.base else GodotColors.surfaceLow)
+					.gClickable { bridge?.send("scene_tab", index.toString()) }
+					.padding(start = 12.dp, end = 4.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GodotIcon("PackedScene", Modifier.size(14.dp), if (sceneTab.current) 1f else 0.6f)
+				GText(
+					sceneTab.title,
+					color = if (sceneTab.current) GodotColors.text else GodotColors.textDim,
+					size = 12,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+					modifier = Modifier.padding(end = 2.dp),
+				)
+				GIconButton(
+					"Close",
+					"Fechar cena",
+					size = 24,
+					iconSize = 12,
+					onClick = { bridge?.send("close_tab", index.toString()) },
+				)
+			}
+			GDivider(Modifier.height(38.dp), vertical = true)
 		}
-		Box {
-			IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais") }
-			DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-				DropdownMenuItem(text = { Text("Rodar projeto") }, onClick = { menu = false; bridge?.send("play_project") })
-				DropdownMenuItem(text = { Text("Parar jogo") }, onClick = { menu = false; bridge?.send("stop") })
+	}
+	GDivider()
+}
+
+@Composable
+private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
+	Row(
+		Modifier.fillMaxWidth().height(46.dp).background(GodotColors.base)
+			.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		GChip("2D", selected = state.screen == "2D", icon = "2D", onClick = {
+			bridge?.send("screen", "2D")
+		})
+		GChip("3D", selected = state.screen == "3D", icon = "3D", onClick = {
+			bridge?.send("screen", "3D")
+		})
+		GDivider(Modifier.height(26.dp), vertical = true)
+		state.toolbar.forEach { item ->
+			if (item.menu) {
+				GIconButton(
+					name = item.icon.ifEmpty { "MenuButton" },
+					contentDescription = item.label,
+					size = 36,
+					iconSize = 18,
+					selected = item.pressed,
+					enabled = !item.disabled,
+					onClick = { bridge?.send("menu", "button/${item.id}") },
+				)
+			} else if (item.icon.isEmpty()) {
+				GChip(
+					text = item.text.ifEmpty { item.label },
+					selected = item.pressed,
+					enabled = !item.disabled,
+					onClick = { bridge?.send("button", item.id) },
+				)
+			} else {
+				GIconButton(
+					name = item.icon,
+					contentDescription = item.label,
+					size = 36,
+					iconSize = 18,
+					selected = item.pressed,
+					enabled = !item.disabled,
+					onClick = { bridge?.send("button", item.id) },
+				)
+			}
+		}
+		if (state.toolbar.isNotEmpty()) {
+			GDivider(Modifier.height(26.dp), vertical = true)
+		}
+		GIconButton("CenterView", "Centralizar seleção", size = 36, iconSize = 18, onClick = {
+			bridge?.send("focus", state.screen)
+		})
+	}
+	GDivider()
+}
+
+@Composable
+private fun NativeHeader(state: EditorState, onClose: () -> Unit) {
+	Row(
+		Modifier.fillMaxWidth().height(46.dp).background(GodotColors.surfaceLow).padding(horizontal = 10.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		GodotIcon("EditorDock", Modifier.size(16.dp))
+		GText(
+			state.panel.ifEmpty { state.dialog },
+			Modifier.weight(1f),
+			size = 13,
+			weight = FontWeight.Medium,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+		)
+		GButton("Fechar", icon = "Close", onClick = onClose)
+	}
+	GDivider()
+}
+
+@Composable
+private fun EditorRail(tab: EditorTab, onTab: (EditorTab) -> Unit) {
+	Column(
+		Modifier.width(64.dp).fillMaxHeight().background(GodotColors.surfaceLow),
+		horizontalAlignment = Alignment.CenterHorizontally,
+	) {
+		EditorTab.entries.forEach { item ->
+			TabButton(item, selected = tab == item, compact = true) { onTab(item) }
+		}
+	}
+}
+
+@Composable
+private fun BottomTabs(tab: EditorTab, onTab: (EditorTab) -> Unit) {
+	Column {
+		GDivider()
+		Row(
+			Modifier.fillMaxWidth().height(58.dp).background(GodotColors.surfaceLow)
+				.horizontalScroll(rememberScrollState()),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			EditorTab.entries.forEach { item ->
+				TabButton(item, selected = tab == item, compact = false) { onTab(item) }
 			}
 		}
 	}
 }
 
 @Composable
-private fun ToolRow(mode: String, tool: String, bridge: MobileBridge?, onMode: (String) -> Unit, onTool: (String) -> Unit) {
-	val tools = buildList {
-		add("select" to "Selecionar")
-		add("move" to "Mover")
-		add("rotate" to "Girar")
-		add("scale" to "Escalar")
-		if (mode == "2D") add("pan" to "Navegar")
-	}
-	Row(
-		Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-		horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun TabButton(tab: EditorTab, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+	val icon = if (tab == EditorTab.VIEW) "2D" else tab.icon
+	Column(
+		Modifier
+			.width(if (compact) 64.dp else 66.dp)
+			.height(if (compact) 56.dp else 58.dp)
+			.background(if (selected) GodotColors.accentDim else GodotColors.surfaceLow)
+			.gClickable(onClick = onClick),
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.Center,
 	) {
-		listOf("2D", "3D").forEach {
-			FilterChip(selected = mode == it, onClick = { onMode(it) }, label = { Text(it) })
+		GodotIcon(icon, Modifier.size(if (compact) 20.dp else 19.dp), if (selected) 1f else 0.72f)
+		Spacer(Modifier.height(3.dp))
+		GText(
+			tab.label,
+			color = if (selected) GodotColors.text else GodotColors.textDim,
+			size = if (compact) 9 else 9,
+			maxLines = 1,
+		)
+	}
+}
+
+@Composable
+private fun MoreMenuDialog(
+	onDismiss: () -> Unit,
+	onDocks: () -> Unit,
+	onRescan: () -> Unit,
+	onMainMenu: () -> Unit,
+	onLeave: () -> Unit,
+) {
+	GDialog("Mais", onDismiss) {
+		Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+			MoreItem("EditorDock", "Painéis da Godot", onDocks)
+			MoreItem("Reload", "Atualizar arquivos", onRescan)
+			MoreItem("MenuButton", "Menu principal", onMainMenu)
+			GDivider(Modifier.padding(vertical = 4.dp))
+			MoreItem("Close", "Sair do projeto", onLeave, danger = true)
 		}
-		VerticalDivider(Modifier.height(32.dp).align(Alignment.CenterVertically))
-		tools.forEach { (id, label) ->
-			FilterChip(selected = tool == id, onClick = { onTool(id) }, label = { Text(label) })
-		}
-		AssistChip(onClick = { bridge?.send("focus", mode) }, label = { Text("Centralizar") })
+	}
+}
+
+@Composable
+private fun MoreItem(icon: String, text: String, onClick: () -> Unit, danger: Boolean = false) {
+	Row(
+		Modifier.fillMaxWidth().gClickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 11.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(12.dp),
+	) {
+		GodotIcon(icon, Modifier.size(18.dp))
+		GText(text, color = if (danger) GodotColors.danger else GodotColors.text, size = 13)
 	}
 }

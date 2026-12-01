@@ -239,6 +239,7 @@ public:
 
 private:
 	friend class EditorSceneTabs;
+	friend class EditorMobileBridge; // GodotMagic.
 
 	enum {
 		MAX_INIT_CALLBACKS = 128,

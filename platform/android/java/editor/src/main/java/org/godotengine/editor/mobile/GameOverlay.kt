@@ -1,22 +1,23 @@
 package org.godotengine.editor.mobile
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 
-/** Na tela de teste só o jogo aparece, com um botão discreto para voltar. */
+/** Durante o teste do jogo só a cena aparece, com um botão discreto para voltar. */
 fun installGameOverlay(view: ComposeView, onClose: () -> Unit) {
 	view.setContent {
 		MagicTheme {
-			FilledTonalIconButton(onClick = onClose, modifier = Modifier.safeDrawingPadding().padding(8.dp).alpha(0.7f)) {
-				Icon(Icons.Filled.Close, contentDescription = "Parar o jogo e voltar ao editor")
+			Box(
+				Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp),
+				contentAlignment = Alignment.TopEnd,
+			) {
+				GButton("Parar", icon = "Stop", selected = true, height = 34, onClick = onClose)
 			}
 		}
 	}

@@ -1,10 +1,14 @@
 package org.godotengine.editor.mobile
 
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import org.godotengine.godot.Godot
 import org.godotengine.godot.plugin.GodotPlugin
 import org.godotengine.godot.plugin.UsedByGodot
@@ -12,24 +16,122 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentLinkedQueue
 
-data class SceneNode(val id: String, val name: String, val type: String, val depth: Int)
+data class SceneNode(
+	val id: String,
+	val name: String,
+	val type: String,
+	val depth: Int,
+	val selected: Boolean,
+	val script: Boolean,
+	val instance: Boolean,
+	val unique: Boolean,
+	val visible: Int,
+)
 
-data class NodeProperty(val name: String, val type: String, val value: String, val options: String)
+data class ToolbarItem(
+	val id: String,
+	val label: String,
+	val text: String,
+	val icon: String,
+	val pressed: Boolean,
+	val disabled: Boolean,
+	val menu: Boolean,
+)
+
+data class NodeProperty(
+	val name: String,
+	val kind: String,
+	val type: String,
+	val value: String,
+	val options: String,
+	val components: List<String>,
+	val readonly: Boolean,
+	val changed: Boolean,
+)
+
+data class SceneTab(val title: String, val current: Boolean)
+
+data class MenuItem(
+	val index: Int,
+	val text: String,
+	val separator: Boolean,
+	val disabled: Boolean,
+	val checkable: Boolean,
+	val checked: Boolean,
+	val submenu: Boolean,
+	val icon: String,
+)
+
+data class MenuState(val id: String, val items: List<MenuItem>) {
+	val parentId: String? get() = id.substringBeforeLast('/', "").ifEmpty { null }
+}
+
+data class DockItem(val id: String, val title: String, val icon: String)
+
+data class NodeTypeInfo(val name: String, val parent: String)
+
+data class ScriptIssue(val line: Int, val column: Int, val message: String)
+
+data class ResourceOptions(val property: String, val types: List<String>, val files: List<String>)
+
+data class FileListing(val path: String, val dirs: List<String>, val items: List<String>)
+
+data class LoadedFile(val path: String, val text: String)
 
 data class EditorState(
 	val ready: Boolean = false,
 	val project: String = "",
 	val name: String = "",
 	val playing: Boolean = false,
+	val screen: String = "2D",
+	val dialog: String = "",
+	val panel: String = "",
 	val scene: String = "",
 	val selected: String = "",
+	val inspected: String = "",
+	val depth: Int = 0,
 	val nodes: List<SceneNode> = emptyList(),
 	val properties: List<NodeProperty> = emptyList(),
+	val toolbar: List<ToolbarItem> = emptyList(),
+	val tabs: List<SceneTab> = emptyList(),
 )
 
 /** Fila de comandos da interface e estado publicado pelo módulo C++ do editor. */
 class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(godot) {
 	var state by mutableStateOf(EditorState())
+		private set
+
+	var menu by mutableStateOf<MenuState?>(null)
+		private set
+
+	var docks by mutableStateOf<List<DockItem>>(emptyList())
+		private set
+
+	var nodeTypes by mutableStateOf<List<NodeTypeInfo>>(emptyList())
+		private set
+
+	var resourceOptions by mutableStateOf<ResourceOptions?>(null)
+		private set
+
+	var fileListing by mutableStateOf<FileListing?>(null)
+		private set
+
+	var loadedFile by mutableStateOf<LoadedFile?>(null)
+		private set
+
+	var scriptFiles by mutableStateOf<List<String>>(emptyList())
+		private set
+
+	var writtenVersion by mutableIntStateOf(0)
+		private set
+
+	var issues by mutableStateOf<Map<String, List<ScriptIssue>>>(emptyMap())
+		private set
+
+	var completion by mutableStateOf<List<String>>(emptyList())
+		private set
+
+	var completionVersion by mutableIntStateOf(0)
 		private set
 
 	private val commands = ConcurrentLinkedQueue<String>()
@@ -43,6 +145,34 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		commands.add(json.toString())
 	}
 
+	fun requestIcons(names: Collection<String>, byClass: Boolean = false) {
+		val unique = names.filter { it.isNotBlank() }.distinct()
+		if (unique.isEmpty()) return
+		send("icons", unique.joinToString(","), mapOf("kind" to if (byClass) "class" else "theme"))
+	}
+
+	fun resetIcons() = send("reset_icons")
+
+	fun clearMenu() {
+		menu = null
+	}
+
+	fun clearResourceOptions() {
+		resourceOptions = null
+	}
+
+	fun requestFiles(path: String = "res://") = send("files", path)
+
+	fun clearFileListing() {
+		fileListing = null
+	}
+
+	fun requestScripts() = send("scripts")
+
+	fun readFile(path: String) = send("read_file", path)
+
+	fun writeFile(path: String, code: String) = send("write_file", path, mapOf("code" to code))
+
 	@UsedByGodot
 	fun closeRequested() {
 		mainHandler.post { onClose() }
@@ -53,25 +183,155 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 
 	@UsedByGodot
 	fun publishState(raw: String) {
-		val parsed = parse(JSONObject(raw))
+		val parsed = runCatching { parseState(JSONObject(raw)) }.getOrNull() ?: return
 		mainHandler.post { state = parsed }
 	}
 
-	private fun parse(json: JSONObject) = EditorState(
+	@UsedByGodot
+	fun publishEvent(raw: String) {
+		val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+		mainHandler.post { applyEvent(json) }
+	}
+
+	private fun applyEvent(json: JSONObject) {
+		when (json.optString("type")) {
+			"icon" -> {
+				val key = json.optString("key")
+				val png = json.optString("png")
+				if (key.isEmpty() || png.isEmpty()) return
+				runCatching {
+					val bytes = Base64.decode(png, Base64.DEFAULT)
+					val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
+					GodotIconStore.putImage(key, bitmap.asImageBitmap())
+				}
+			}
+			"icons" -> {
+				val map = json.optJSONObject("map") ?: return
+				val names = buildMap {
+					map.keys().forEach { name -> put(name, map.optString(name)) }
+				}
+				GodotIconStore.putNames(names)
+			}
+			"menu" -> {
+				menu = MenuState(
+					id = json.optString("id"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						MenuItem(
+							index = item.optInt("index"),
+							text = item.optString("text"),
+							separator = item.optBoolean("separator"),
+							disabled = item.optBoolean("disabled"),
+							checkable = item.optBoolean("checkable"),
+							checked = item.optBoolean("checked"),
+							submenu = item.optBoolean("submenu"),
+							icon = item.optString("icon"),
+						)
+					},
+				)
+			}
+			"docks" -> {
+				docks = json.optJSONArray("items").mapObjects { item ->
+					DockItem(item.optString("id"), item.optString("title"), item.optString("icon"))
+				}
+			}
+			"node_types" -> {
+				nodeTypes = json.optJSONArray("items").mapObjects { item ->
+					NodeTypeInfo(item.optString("name"), item.optString("parent"))
+				}
+			}
+			"res_options" -> {
+				resourceOptions = ResourceOptions(
+					property = json.optString("property"),
+					types = json.optJSONArray("types").strings(),
+					files = json.optJSONArray("files").strings(),
+				)
+			}
+			"file_content" -> {
+				loadedFile = LoadedFile(json.optString("path"), json.optString("text"))
+			}
+			"file_written" -> {
+				writtenVersion++
+			}
+			"scripts" -> {
+				scriptFiles = json.optJSONArray("items").strings()
+			}
+			"files" -> {
+				fileListing = FileListing(
+					path = json.optString("path", "res://"),
+					dirs = json.optJSONArray("dirs").strings(),
+					items = json.optJSONArray("items").strings(),
+				)
+			}
+			"check" -> {
+				val path = json.optString("path")
+				val items = json.optJSONArray("items").mapObjects { item ->
+					ScriptIssue(item.optInt("line"), item.optInt("column"), item.optString("message"))
+				}
+				issues = issues + (path to items)
+			}
+			"complete" -> {
+				completion = json.optJSONArray("items").strings()
+				completionVersion++
+			}
+		}
+	}
+
+	private fun parseState(json: JSONObject) = EditorState(
 		ready = json.optBoolean("ready"),
 		project = json.optString("project"),
 		name = json.optString("name"),
 		playing = json.optBoolean("playing"),
+		screen = json.optString("screen").ifEmpty { "2D" },
+		dialog = json.optString("dialog"),
+		panel = json.optString("panel"),
 		scene = json.optString("scene"),
 		selected = json.optString("selected"),
-		nodes = json.optJSONArray("nodes").mapObjects {
-			SceneNode(it.getString("id"), it.getString("name"), it.getString("type"), it.getInt("depth"))
+		inspected = json.optString("inspected"),
+		depth = json.optInt("depth"),
+		nodes = json.optJSONArray("nodes").mapObjects { node ->
+			SceneNode(
+				id = node.optString("id"),
+				name = node.optString("name"),
+				type = node.optString("type"),
+				depth = node.optInt("depth"),
+				selected = node.optBoolean("selected"),
+				script = node.optBoolean("script"),
+				instance = node.optBoolean("instance"),
+				unique = node.optBoolean("unique"),
+				visible = node.optInt("visible", -1),
+			)
 		},
-		properties = json.optJSONArray("properties").mapObjects {
-			NodeProperty(it.getString("name"), it.getString("type"), it.getString("value"), it.optString("options"))
+		properties = json.optJSONArray("properties").mapObjects { property ->
+			NodeProperty(
+				name = property.optString("name"),
+				kind = property.optString("kind", "raw"),
+				type = property.optString("type"),
+				value = property.optString("value"),
+				options = property.optString("options"),
+				components = property.optJSONArray("components").strings(),
+				readonly = property.optBoolean("readonly"),
+				changed = property.optBoolean("changed"),
+			)
+		},
+		toolbar = json.optJSONArray("toolbar").mapObjects { item ->
+			ToolbarItem(
+				id = item.optString("id"),
+				label = item.optString("label"),
+				text = item.optString("text"),
+				icon = item.optString("icon"),
+				pressed = item.optBoolean("pressed"),
+				disabled = item.optBoolean("disabled"),
+				menu = item.optBoolean("menu"),
+			)
+		},
+		tabs = json.optJSONArray("tabs").mapObjects { tab ->
+			SceneTab(tab.optString("title"), tab.optBoolean("current"))
 		},
 	)
 
 	private fun <T> JSONArray?.mapObjects(transform: (JSONObject) -> T): List<T> =
 		if (this == null) emptyList() else List(length()) { transform(getJSONObject(it)) }
+
+	private fun JSONArray?.strings(): List<String> =
+		if (this == null) emptyList() else List(length()) { optString(it) }
 }

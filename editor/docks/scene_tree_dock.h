@@ -50,6 +50,7 @@ class VBoxContainer;
 
 class SceneTreeDock : public EditorDock {
 	GDCLASS(SceneTreeDock, EditorDock);
+	friend class EditorMobileBridge; // GodotMagic.
 
 	enum Tool {
 		TOOL_NEW,

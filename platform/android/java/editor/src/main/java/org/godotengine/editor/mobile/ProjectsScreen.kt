@@ -5,19 +5,35 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -25,6 +41,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.godotengine.editor.BaseGodotEditor
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class Project(val name: String, val dir: File)
 
@@ -88,14 +107,22 @@ private fun createProject(name: String, rootType: String): File {
 	return dir
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectsScreen(activity: BaseGodotEditor) {
+fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 	var granted by remember { mutableStateOf(hasStorageAccess()) }
 	var reload by remember { mutableIntStateOf(0) }
 	var projects by remember { mutableStateOf<List<Project>?>(null) }
 	var creating by remember { mutableStateOf(false) }
 	var opening by remember { mutableStateOf(false) }
+
+	LaunchedEffect(bridge) {
+		if (bridge != null) {
+			bridge.resetIcons()
+			bridge.requestIcons(
+				listOf("Folder", "ArrowRight", "Reload", "Add", "Warning", "Lock", "File", "Script", "PackedScene", "Search", "Godot", "Logo"),
+			)
+		}
+	}
 
 	LifecycleResumeEffect(Unit) {
 		granted = hasStorageAccess()
@@ -110,63 +137,49 @@ fun ProjectsScreen(activity: BaseGodotEditor) {
 		activity.onNewGodotInstanceRequested(arrayOf("--editor", "--path", dir.absolutePath))
 	}
 
-	Scaffold(
-		topBar = {
-			TopAppBar(
-				title = { Text("GodotMagic") },
-				actions = {
-					IconButton(onClick = { opening = true }) { Icon(Icons.Filled.FolderOpen, "Abrir pasta") }
-					IconButton(onClick = { reload++ }) { Icon(Icons.Filled.Refresh, "Atualizar") }
-				},
+	Column(Modifier.fillMaxSize().background(GodotColors.background).safeDrawingPadding()) {
+		Row(
+			Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 12.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			Image(
+				painter = painterResource(org.godotengine.godot.R.drawable.splash_icon),
+				contentDescription = "Godot",
+				modifier = Modifier.size(30.dp),
 			)
-		},
-		floatingActionButton = {
-			if (granted) {
-				ExtendedFloatingActionButton(
-					onClick = { creating = true },
-					icon = { Icon(Icons.Filled.Add, null) },
-					text = { Text("Novo projeto") },
-				)
+			Column(Modifier.weight(1f)) {
+				GText("GodotMagic", size = 17, weight = FontWeight.SemiBold)
+				GText("Godot 4.7.2 · Android", color = GodotColors.textDim, size = 11)
 			}
-		},
-	) { padding ->
-		Box(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+			GIconButton("Reload", "Atualizar", onClick = { reload++ })
+			GIconButton("Folder", "Abrir pasta", onClick = { opening = true })
+		}
+		GDivider()
+		Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
 			val list = projects
 			when {
-				!granted -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-					Text("Permita o acesso aos arquivos para ver seus projetos.")
-					Spacer(Modifier.height(12.dp))
-					Button(onClick = {
-						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-							activity.startActivity(
-								Intent(
-									Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-									Uri.parse("package:${activity.packageName}"),
-								)
-							)
-						}
-					}) { Text("Permitir") }
+				!granted -> PermissionHint(activity)
+				list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+					GText("Procurando projetos…", color = GodotColors.textDim)
 				}
-				list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-				list.isEmpty() -> Text("Nenhum projeto ainda. Toque em Novo projeto.", Modifier.align(Alignment.Center))
-				else -> LazyVerticalGrid(
-					columns = GridCells.Adaptive(280.dp),
-					horizontalArrangement = Arrangement.spacedBy(12.dp),
-					verticalArrangement = Arrangement.spacedBy(12.dp),
-					contentPadding = PaddingValues(bottom = 96.dp),
+				list.isEmpty() -> EmptyProjects(onCreate = { creating = true })
+				else -> LazyColumn(
+					Modifier.fillMaxSize().widthIn(max = 760.dp),
+					contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+					verticalArrangement = Arrangement.spacedBy(6.dp),
 				) {
-					items(list, key = { it.dir.absolutePath }) { project ->
-						ElevatedCard(Modifier.fillMaxWidth().clickable { open(project.dir) }) {
-							Column(Modifier.padding(16.dp)) {
-								Text(project.name, style = MaterialTheme.typography.titleMedium)
-								Text(
-									project.dir.absolutePath,
-									style = MaterialTheme.typography.bodySmall,
-									maxLines = 1,
-									overflow = TextOverflow.Ellipsis,
-								)
+					item {
+						Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+							Column(Modifier.weight(1f)) {
+								GText("Projetos recentes", size = 15, weight = FontWeight.SemiBold)
+								GText("${list.size} projeto(s) encontrados", color = GodotColors.textDim, size = 11)
 							}
+							GButton("Novo projeto", icon = "Add", selected = true, onClick = { creating = true })
 						}
+					}
+					items(list, key = { it.dir.absolutePath }) { project ->
+						ProjectRow(project) { open(project.dir) }
 					}
 				}
 			}
@@ -176,10 +189,10 @@ fun ProjectsScreen(activity: BaseGodotEditor) {
 	if (creating) {
 		var rootType by remember { mutableStateOf("Node2D") }
 		var error by remember { mutableStateOf("") }
-		TextDialog("Novo projeto", "Nome", error = error, onDismiss = { creating = false }, extra = {
+		TextDialog("Novo projeto", "Nome do projeto", error = error, onDismiss = { creating = false; error = "" }, extra = {
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				listOf("Node2D" to "2D", "Node3D" to "3D").forEach { (type, label) ->
-					FilterChip(selected = rootType == type, onClick = { rootType = type }, label = { Text(label) })
+					GChip(label, selected = rootType == type, onClick = { rootType = type })
 				}
 			}
 		}) { name ->
@@ -193,10 +206,105 @@ fun ProjectsScreen(activity: BaseGodotEditor) {
 		TextDialog(
 			"Abrir pasta", "Caminho da pasta com project.godot",
 			initial = Environment.getExternalStorageDirectory().absolutePath + "/",
-			error = error, onDismiss = { opening = false },
+			error = error, onDismiss = { opening = false; error = "" },
 		) { path ->
 			val project = readProject(File(path.trim()))
-			if (project == null) error = "project.godot não encontrado" else { opening = false; open(project.dir) }
+			if (project == null) {
+				error = "project.godot não encontrado"
+			} else {
+				opening = false
+				open(project.dir)
+			}
 		}
+	}
+}
+
+@Composable
+private fun ProjectRow(project: Project, onOpen: () -> Unit) {
+	val modified = remember(project.dir) {
+		runCatching {
+			SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+				.format(Date(File(project.dir, "project.godot").lastModified()))
+		}.getOrDefault("")
+	}
+	Row(
+		Modifier
+			.fillMaxWidth()
+			.background(GodotColors.base)
+			.clickable(onClick = onOpen)
+			.padding(horizontal = 12.dp, vertical = 12.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(12.dp),
+	) {
+		GodotIcon("Folder", Modifier.size(30.dp))
+		Column(Modifier.weight(1f)) {
+			GText(project.name, size = 15, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+			GText(
+				project.dir.absolutePath,
+				color = GodotColors.textDim,
+				size = 11,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+			)
+			if (modified.isNotEmpty()) {
+				GText("Modificado em $modified", color = GodotColors.textDisabled, size = 10)
+			}
+		}
+		GodotIcon("ArrowRight", Modifier.size(16.dp), alpha = 0.7f)
+	}
+}
+
+@Composable
+private fun EmptyProjects(onCreate: () -> Unit) {
+	Column(
+		Modifier.fillMaxSize().padding(32.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.Center,
+	) {
+		Image(
+			painter = painterResource(org.godotengine.godot.R.drawable.splash_icon),
+			contentDescription = null,
+			modifier = Modifier.size(64.dp),
+		)
+		Spacer(Modifier.height(16.dp))
+		GText("Nenhum projeto ainda", size = 16, weight = FontWeight.SemiBold)
+		Spacer(Modifier.height(4.dp))
+		GText(
+			"Crie um projeto novo ou abra uma pasta que já tenha project.godot.",
+			color = GodotColors.textDim,
+			size = 12,
+		)
+		Spacer(Modifier.height(16.dp))
+		GButton("Novo projeto", icon = "Add", selected = true, onClick = onCreate)
+	}
+}
+
+@Composable
+private fun PermissionHint(activity: BaseGodotEditor) {
+	Column(
+		Modifier.fillMaxSize().padding(32.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.Center,
+	) {
+		GodotIcon("Warning", Modifier.size(40.dp))
+		Spacer(Modifier.height(12.dp))
+		GText("Acesso aos arquivos necessário", size = 16, weight = FontWeight.SemiBold)
+		Spacer(Modifier.height(4.dp))
+		GText(
+			"Permita o acesso para listar e criar projetos em Documents/GodotMagic.",
+			color = GodotColors.textDim,
+			size = 12,
+		)
+		Spacer(Modifier.height(16.dp))
+		GButton("Permitir", icon = "Lock", selected = true, onClick = {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+				activity.startActivity(
+					Intent(
+						Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+						Uri.parse("package:${activity.packageName}"),
+					),
+				)
+			}
+		})
 	}
 }

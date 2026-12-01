@@ -4,11 +4,18 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/crypto/crypto_core.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
+#include "core/object/script_language.h"
+#include "core/variant/variant_parser.h"
+#include "editor/docks/editor_dock.h"
+#include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_data.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_main_screen.h"
@@ -20,8 +27,21 @@
 #include "editor/scene/3d/node_3d_editor_plugin.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "editor/scene/editor_scene_tabs.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
+#include "editor/themes/editor_scale.h"
+#include "scene/gui/button.h"
+#include "scene/gui/dialogs.h"
+#include "scene/gui/menu_button.h"
+#include "scene/gui/option_button.h"
+#include "scene/gui/panel_container.h"
+#include "scene/gui/popup.h"
+#include "scene/gui/popup_menu.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/texture.h"
+#include "scene/resources/theme.h"
 
 static const int MAX_TREE_NODES = 1500;
 
@@ -31,9 +51,17 @@ static void _hide(Control *p_control) {
 	}
 }
 
+static String _id_of(const Object *p_object) {
+	return itos((int64_t)(uint64_t)p_object->get_instance_id());
+}
+
+static Object *_object_from(const String &p_id) {
+	return ObjectDB::get_instance(ObjectID((uint64_t)p_id.to_int()));
+}
+
 static Node *_find_node(const String &p_id) {
 	Node *root = EditorNode::get_singleton()->get_edited_scene();
-	Node *node = Object::cast_to<Node>(ObjectDB::get_instance(ObjectID(p_id.to_int())));
+	Node *node = Object::cast_to<Node>(_object_from(p_id));
 	if (!root || !node || (node != root && !root->is_ancestor_of(node))) {
 		return nullptr;
 	}
@@ -55,105 +83,512 @@ static void _select_node(Node *p_node) {
 	selection->update();
 }
 
-static void _collect_tree(Node *p_root, Node *p_node, int p_depth, Array &r_nodes) {
+static void _collect_tree(Node *p_root, Node *p_node, int p_depth, const List<Node *> &p_selection, Array &r_nodes) {
 	if (r_nodes.size() >= MAX_TREE_NODES) {
 		return;
 	}
 	Dictionary item;
-	item["id"] = itos((int64_t)(uint64_t)p_node->get_instance_id());
+	item["id"] = _id_of(p_node);
 	item["name"] = String(p_node->get_name());
 	item["type"] = p_node->get_class();
 	item["depth"] = p_depth;
+	item["selected"] = p_selection.find(p_node) != nullptr;
+	item["script"] = !p_node->get_script().is_null();
+	item["instance"] = p_node != p_root && !p_node->get_scene_file_path().is_empty();
+	item["unique"] = p_node->is_unique_name_in_owner();
+	bool has_visible = false;
+	const Variant visible = p_node->get(SNAME("visible"), &has_visible);
+	item["visible"] = has_visible ? (bool(visible) ? 1 : 0) : -1;
 	r_nodes.push_back(item);
 	for (int i = 0; i < p_node->get_child_count(); i++) {
 		Node *child = p_node->get_child(i);
 		if (child->get_owner() == p_root) {
-			_collect_tree(p_root, child, p_depth + 1, r_nodes);
+			_collect_tree(p_root, child, p_depth + 1, p_selection, r_nodes);
 		}
 	}
 }
 
-static bool _encode_value(const Variant &p_value, String &r_text) {
-	switch (p_value.get_type()) {
-		case Variant::BOOL:
-		case Variant::INT:
-		case Variant::FLOAT:
-		case Variant::STRING:
-		case Variant::STRING_NAME:
-			r_text = p_value.operator String();
-			return true;
-		case Variant::VECTOR2: {
-			Vector2 v = p_value;
-			r_text = String::num(v.x) + ", " + String::num(v.y);
-			return true;
-		}
-		case Variant::VECTOR3: {
-			Vector3 v = p_value;
-			r_text = String::num(v.x) + ", " + String::num(v.y) + ", " + String::num(v.z);
+static bool _parse_variant(const String &p_text, Variant &r_value) {
+	VariantParser::StreamString stream;
+	stream.s = p_text;
+	String error;
+	int line = 0;
+	return VariantParser::parse(&stream, r_value, error, line) == OK;
+}
+
+static bool _class_matches(const StringName &p_class, const String &p_hint) {
+	for (const String &item : p_hint.split(",", false)) {
+		const String name = item.strip_edges();
+		if (!name.begins_with("-") && ClassDB::is_parent_class(p_class, name)) {
 			return true;
 		}
-		case Variant::COLOR: {
-			Color c = p_value;
-			r_text = "#" + c.to_html();
-			return true;
+	}
+	return false;
+}
+
+static void _collect_files(EditorFileSystemDirectory *p_dir, const String &p_hint, Array &r_files) {
+	if (!p_dir || r_files.size() >= 500) {
+		return;
+	}
+	for (int i = 0; i < p_dir->get_file_count(); i++) {
+		if (_class_matches(p_dir->get_file_type(i), p_hint)) {
+			r_files.push_back(p_dir->get_file_path(i));
 		}
-		default:
-			return false;
+	}
+	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
+		_collect_files(p_dir->get_subdir(i), p_hint, r_files);
 	}
 }
 
-static bool _decode_value(Variant::Type p_type, const String &p_text, Variant &r_value) {
-	const String text = p_text.strip_edges();
-	switch (p_type) {
-		case Variant::BOOL:
-			r_value = text == "true";
-			return true;
-		case Variant::INT:
-			if (!text.is_valid_int()) {
-				return false;
-			}
-			r_value = text.to_int();
-			return true;
-		case Variant::FLOAT:
-			if (!text.is_valid_float()) {
-				return false;
-			}
-			r_value = text.to_float();
-			return true;
-		case Variant::STRING:
-			r_value = p_text;
-			return true;
-		case Variant::STRING_NAME:
-			r_value = StringName(p_text);
-			return true;
-		case Variant::VECTOR2:
-		case Variant::VECTOR3: {
-			Vector<String> parts = text.split(",");
-			const int count = p_type == Variant::VECTOR2 ? 2 : 3;
-			if (parts.size() != count) {
-				return false;
-			}
-			for (int i = 0; i < count; i++) {
-				if (!parts[i].strip_edges().is_valid_float()) {
-					return false;
+static void _collect_docks(Node *p_node, Array &r_docks) {
+	EditorDock *dock = Object::cast_to<EditorDock>(p_node);
+	if (dock) {
+		Dictionary item;
+		item["id"] = _id_of(dock);
+		item["title"] = dock->get_display_title().is_empty() ? String(dock->get_name()) : dock->get_display_title();
+		item["icon"] = String(dock->get_icon_name());
+		r_docks.push_back(item);
+		return;
+	}
+	for (int i = 0; i < p_node->get_child_count(true); i++) {
+		_collect_docks(p_node->get_child(i, true), r_docks);
+	}
+}
+
+void EditorMobileBridge::_emit_event(const Dictionary &p_event) {
+	host->call("publishEvent", JSON::stringify(p_event));
+}
+
+String EditorMobileBridge::_icon_key(const Ref<Texture2D> &p_icon, bool p_force) {
+	if (p_icon.is_null()) {
+		return String();
+	}
+	const uint64_t id = (uint64_t)p_icon->get_instance_id();
+	const String key = itos((int64_t)id);
+	if (sent_icons.has(id) && !p_force) {
+		return key;
+	}
+	Ref<Image> image = p_icon->get_image();
+	if (image.is_null() || image->is_empty()) {
+		return String();
+	}
+	image = image->duplicate();
+	if (image->is_compressed() && image->decompress() != OK) {
+		return String();
+	}
+	if (image->get_width() > 64 || image->get_height() > 64) {
+		image->resize(64, 64);
+	}
+	const Vector<uint8_t> png = image->save_png_to_buffer();
+	if (png.is_empty()) {
+		return String();
+	}
+	sent_icons.insert(id);
+	Dictionary event;
+	event["type"] = "icon";
+	event["key"] = key;
+	event["png"] = CryptoCore::b64_encode_str(png.ptr(), png.size());
+	_emit_event(event);
+	return key;
+}
+
+Control *EditorMobileBridge::_toolbar_root() const {
+	// O primeiro filho de cada editor visual é a barra de ferramentas de desktop.
+	const String screen = EditorNode::get_editor_main_screen()->get_selected_plugin() ? EditorNode::get_editor_main_screen()->get_selected_plugin()->get_plugin_name() : String();
+	if (screen == "2D" && CanvasItemEditor::get_singleton()) {
+		return Object::cast_to<Control>(CanvasItemEditor::get_singleton()->get_child(0));
+	}
+	if (screen == "3D" && Node3DEditor::get_singleton()) {
+		return Object::cast_to<Control>(Node3DEditor::get_singleton()->get_child(0));
+	}
+	return nullptr;
+}
+
+void EditorMobileBridge::_collect_toolbar(Node *p_node, Array &r_items) {
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		Control *control = Object::cast_to<Control>(p_node->get_child(i));
+		// is_visible() olha só a própria marcação, então a barra escondida não interfere.
+		if (!control || !control->is_visible()) {
+			continue;
+		}
+		Button *button = Object::cast_to<Button>(control);
+		if (!button) {
+			_collect_toolbar(control, r_items);
+			continue;
+		}
+		String label = button->get_tooltip_text().get_slice("\n", 0);
+		if (label.is_empty()) {
+			label = button->get_text();
+		}
+		if (label.is_empty()) {
+			label = button->get_accessibility_name();
+		}
+		Dictionary item;
+		item["id"] = _id_of(button);
+		item["label"] = label;
+		item["text"] = button->get_text();
+		item["icon"] = _icon_key(button->get_button_icon());
+		item["pressed"] = button->is_toggle_mode() && button->is_pressed();
+		item["disabled"] = button->is_disabled();
+		item["menu"] = Object::cast_to<MenuButton>(button) != nullptr || Object::cast_to<OptionButton>(button) != nullptr;
+		r_items.push_back(item);
+	}
+}
+
+// Identificadores: "main/<menu>[/indice...]" ou "button/<id>[/indice...]".
+PopupMenu *EditorMobileBridge::_resolve_menu(const String &p_id, Button **r_owner) const {
+	const Vector<String> parts = p_id.split("/");
+	if (parts.size() < 2) {
+		return nullptr;
+	}
+	EditorNode *editor = EditorNode::get_singleton();
+	PopupMenu *menu = nullptr;
+	if (parts[0] == "main") {
+		if (parts[1] == "scene") {
+			menu = editor->file_menu;
+		} else if (parts[1] == "project") {
+			menu = editor->project_menu;
+		} else if (parts[1] == "debug") {
+			menu = editor->debug_menu;
+		} else if (parts[1] == "editor") {
+			menu = editor->settings_menu;
+		} else if (parts[1] == "help") {
+			menu = editor->help_menu;
+		}
+		if (menu) {
+			menu->emit_signal(SNAME("about_to_popup"));
+		}
+	} else if (parts[0] == "button") {
+		Object *object = _object_from(parts[1]);
+		MenuButton *menu_button = Object::cast_to<MenuButton>(object);
+		OptionButton *option_button = Object::cast_to<OptionButton>(object);
+		if (menu_button) {
+			menu_button->emit_signal(SNAME("about_to_popup"));
+			menu = menu_button->get_popup();
+		} else if (option_button) {
+			menu = option_button->get_popup();
+		}
+		if (r_owner) {
+			*r_owner = Object::cast_to<Button>(object);
+		}
+		if (menu) {
+			menu->emit_signal(SNAME("about_to_popup"));
+		}
+	}
+	for (int i = 2; menu && i < parts.size(); i++) {
+		const int index = parts[i].to_int();
+		if (index < 0 || index >= menu->get_item_count()) {
+			return nullptr;
+		}
+		menu = menu->get_item_submenu_node(index);
+		if (menu) {
+			menu->emit_signal(SNAME("about_to_popup"));
+		}
+	}
+	return menu;
+}
+
+void EditorMobileBridge::_send_menu(const String &p_id) {
+	PopupMenu *menu = _resolve_menu(p_id, nullptr);
+	Array items;
+	for (int i = 0; menu && i < menu->get_item_count(); i++) {
+		Dictionary item;
+		item["index"] = i;
+		item["text"] = menu->atr(menu->get_item_text(i));
+		item["separator"] = menu->is_item_separator(i);
+		item["disabled"] = menu->is_item_disabled(i);
+		item["checkable"] = menu->is_item_checkable(i) || menu->is_item_radio_checkable(i);
+		item["checked"] = menu->is_item_checked(i);
+		item["submenu"] = menu->get_item_submenu_node(i) != nullptr;
+		item["icon"] = _icon_key(menu->get_item_icon(i));
+		items.push_back(item);
+	}
+	Dictionary event;
+	event["type"] = "menu";
+	event["id"] = p_id;
+	event["items"] = items;
+	_emit_event(event);
+	if (menu) {
+		menu->emit_signal(SNAME("popup_hide"));
+	}
+}
+
+Object *EditorMobileBridge::_inspected_object() {
+	Node *selected = _selected_node();
+	if (!selected) {
+		inspect_path.clear();
+		return nullptr;
+	}
+	if (selected->get_instance_id() != inspect_node) {
+		inspect_node = selected->get_instance_id();
+		inspect_path.clear();
+	}
+	Object *object = selected;
+	for (int i = 0; i < inspect_path.size(); i++) {
+		Ref<Resource> resource = object->get(StringName(inspect_path[i]));
+		if (resource.is_null()) {
+			inspect_path.resize(i);
+			break;
+		}
+		object = resource.ptr();
+	}
+	return object;
+}
+
+Array EditorMobileBridge::_build_properties(Object *p_object) {
+	Array properties;
+	List<PropertyInfo> list;
+	p_object->get_property_list(&list);
+	for (const PropertyInfo &info : list) {
+		Dictionary item;
+		item["name"] = String(info.name);
+		if (info.usage & PROPERTY_USAGE_CATEGORY) {
+			item["kind"] = "category";
+			properties.push_back(item);
+			continue;
+		}
+		if (info.usage & (PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) {
+			item["kind"] = "group";
+			properties.push_back(item);
+			continue;
+		}
+		if (!(info.usage & PROPERTY_USAGE_EDITOR)) {
+			continue;
+		}
+		const Variant value = p_object->get(info.name);
+		const String hint = info.hint_string;
+		String kind = "raw";
+		String text;
+		String options;
+		Array components;
+		switch (info.type) {
+			case Variant::BOOL:
+				kind = "bool";
+				text = value.operator String();
+				break;
+			case Variant::INT:
+			case Variant::FLOAT:
+				kind = info.type == Variant::INT ? "int" : "float";
+				if (info.hint == PROPERTY_HINT_ENUM) {
+					kind = "enum";
+				} else if (info.hint == PROPERTY_HINT_FLAGS) {
+					kind = "flags";
 				}
-			}
-			if (count == 2) {
-				r_value = Vector2(parts[0].strip_edges().to_float(), parts[1].strip_edges().to_float());
-			} else {
-				r_value = Vector3(parts[0].strip_edges().to_float(), parts[1].strip_edges().to_float(), parts[2].strip_edges().to_float());
-			}
-			return true;
+				text = value.operator String();
+				options = hint;
+				break;
+			case Variant::STRING:
+			case Variant::STRING_NAME:
+				kind = info.hint == PROPERTY_HINT_MULTILINE_TEXT ? "multiline" : (info.hint == PROPERTY_HINT_ENUM ? "enum_text" : "string");
+				text = value.operator String();
+				options = info.hint == PROPERTY_HINT_ENUM ? hint : String();
+				break;
+			case Variant::NODE_PATH:
+				kind = "nodepath";
+				text = value.operator String();
+				break;
+			case Variant::COLOR:
+				kind = "color";
+				text = "#" + Color(value).to_html();
+				break;
+			case Variant::VECTOR2:
+			case Variant::VECTOR2I:
+			case Variant::VECTOR3:
+			case Variant::VECTOR3I:
+			case Variant::VECTOR4:
+			case Variant::VECTOR4I:
+			case Variant::RECT2:
+			case Variant::RECT2I:
+			case Variant::QUATERNION: {
+				kind = "vector";
+				VariantWriter::write_to_string(value, text);
+				const int start = text.find_char('(');
+				const int end = text.rfind(")");
+				if (start >= 0 && end > start) {
+					for (const String &part : text.substr(start + 1, end - start - 1).split(",")) {
+						components.push_back(part.strip_edges());
+					}
+				}
+			} break;
+			case Variant::OBJECT: {
+				if (info.hint == PROPERTY_HINT_NODE_TYPE) {
+					kind = "noderef";
+					Node *node = Object::cast_to<Node>(value.get_validated_object());
+					text = node ? String(node->get_name()) : String();
+					options = hint;
+					break;
+				}
+				kind = "resource";
+				Ref<Resource> resource = value;
+				if (resource.is_valid()) {
+					const String path = resource->get_path();
+					text = path.is_resource_file() ? path : resource->get_class();
+				}
+				options = info.hint == PROPERTY_HINT_RESOURCE_TYPE ? hint : String("Resource");
+			} break;
+			default:
+				VariantWriter::write_to_string(value, text);
+				break;
 		}
-		case Variant::COLOR:
-			if (!Color::html_is_valid(text)) {
-				return false;
-			}
-			r_value = Color::html(text);
-			return true;
-		default:
-			return false;
+		// Valores enormes (malhas, mapas de blocos) ficam para o inspetor original.
+		if (text.length() > 4000) {
+			continue;
+		}
+		bool has_default = false;
+		const Variant fallback = ClassDB::class_get_default_property_value(p_object->get_class_name(), info.name, &has_default);
+		item["kind"] = kind;
+		item["type"] = Variant::get_type_name(info.type);
+		item["value"] = text;
+		item["options"] = options;
+		item["components"] = components;
+		item["readonly"] = bool(info.usage & PROPERTY_USAGE_READ_ONLY);
+		item["changed"] = has_default && fallback != value;
+		properties.push_back(item);
 	}
+	return properties;
+}
+
+void EditorMobileBridge::_assign_property(const StringName &p_property, const Variant &p_value) {
+	Object *object = _inspected_object();
+	if (!object) {
+		return;
+	}
+	bool valid = false;
+	const Variant old_value = object->get(p_property, &valid);
+	if (!valid) {
+		return;
+	}
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action("Alterar propriedade");
+	undo_redo->add_do_property(object, p_property, p_value);
+	undo_redo->add_undo_property(object, p_property, old_value);
+	undo_redo->commit_action();
+}
+
+void EditorMobileBridge::_set_property(const StringName &p_property, const String &p_text) {
+	Object *object = _inspected_object();
+	if (!object) {
+		return;
+	}
+	List<PropertyInfo> list;
+	object->get_property_list(&list);
+	for (const PropertyInfo &info : list) {
+		if (info.name != p_property || !(info.usage & PROPERTY_USAGE_EDITOR)) {
+			continue;
+		}
+		const String text = p_text.strip_edges();
+		Variant value;
+		switch (info.type) {
+			case Variant::BOOL:
+				value = text == "true";
+				break;
+			case Variant::INT:
+				if (!text.is_valid_int()) {
+					return;
+				}
+				value = text.to_int();
+				break;
+			case Variant::FLOAT:
+				if (!text.is_valid_float()) {
+					return;
+				}
+				value = text.to_float();
+				break;
+			case Variant::STRING:
+				value = p_text;
+				break;
+			case Variant::STRING_NAME:
+				value = StringName(p_text);
+				break;
+			case Variant::NODE_PATH:
+				value = NodePath(p_text);
+				break;
+			case Variant::COLOR:
+				if (!Color::html_is_valid(text)) {
+					return;
+				}
+				value = Color::html(text);
+				break;
+			default:
+				if (!_parse_variant(text, value) || (info.type != Variant::NIL && !Variant::can_convert_strict(value.get_type(), info.type))) {
+					return;
+				}
+				break;
+		}
+		_assign_property(p_property, value);
+		return;
+	}
+}
+
+Window *EditorMobileBridge::_top_dialog() const {
+	const TypedArray<Window> windows = get_tree()->get_root()->get_embedded_subwindows();
+	for (int i = windows.size() - 1; i >= 0; i--) {
+		Window *window = Object::cast_to<Window>(windows[i]);
+		if (!window || !window->is_visible()) {
+			continue;
+		}
+		// Menus e dicas continuam como pop-ups pequenos sobre a vista.
+		if (Object::cast_to<AcceptDialog>(window) || !Object::cast_to<Popup>(window)) {
+			return window;
+		}
+	}
+	return nullptr;
+}
+
+void EditorMobileBridge::_fit_dialog(Window *p_window) {
+	const Size2i screen = get_tree()->get_root()->get_visible_rect().size;
+	const int title = 40 * EDSCALE;
+	const Size2i limit(screen.x - 8, screen.y - title - 8);
+	if (limit.x <= 0 || limit.y <= 0) {
+		return;
+	}
+	const Size2i size = p_window->get_size().min(limit);
+	const Point2i position = p_window->get_position();
+	if (size != p_window->get_size() || position.x < 0 || position.y < title || position.x + size.x > screen.x || position.y + size.y > screen.y) {
+		p_window->set_size(size);
+		p_window->set_position(Point2i(MAX(0, (screen.x - size.x) / 2), title + MAX(0, (screen.y - title - size.y) / 2)));
+	}
+}
+
+void EditorMobileBridge::_open_panel(const String &p_id) {
+	_close_panel();
+	EditorDock *dock = Object::cast_to<EditorDock>(_object_from(p_id));
+	if (!dock || !dock->get_parent()) {
+		return;
+	}
+	if (!overlay) {
+		overlay = memnew(PanelContainer);
+		EditorNode::get_singleton()->get_gui_base()->add_child(overlay);
+		overlay->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+	}
+	Node *parent = dock->get_parent();
+	panel_dock = dock->get_instance_id();
+	panel_parent = parent->get_instance_id();
+	panel_index = dock->get_index(false);
+	panel_was_visible = dock->is_visible();
+	panel_title = dock->get_display_title().is_empty() ? String(dock->get_name()) : dock->get_display_title();
+	parent->remove_child(dock);
+	overlay->add_child(dock);
+	overlay->show();
+	overlay->move_to_front();
+	dock->show();
+}
+
+void EditorMobileBridge::_close_panel() {
+	EditorDock *dock = Object::cast_to<EditorDock>(ObjectDB::get_instance(panel_dock));
+	Node *parent = Object::cast_to<Node>(ObjectDB::get_instance(panel_parent));
+	panel_dock = ObjectID();
+	panel_title = String();
+	if (overlay) {
+		overlay->hide();
+	}
+	if (!dock || !parent || dock->get_parent() != overlay) {
+		return;
+	}
+	overlay->remove_child(dock);
+	parent->add_child(dock);
+	parent->move_child(dock, MIN(panel_index, parent->get_child_count(false) - 1));
+	dock->set_visible(panel_was_visible);
 }
 
 void EditorMobileBridge::_hide_desktop_ui() {
@@ -164,7 +599,6 @@ void EditorMobileBridge::_hide_desktop_ui() {
 	_hide(Object::cast_to<Control>(EditorNode::get_title_bar()));
 	_hide(Object::cast_to<Control>(EditorNode::get_bottom_panel()));
 	_hide(Object::cast_to<Control>(EditorSceneTabs::get_singleton()));
-	// O primeiro filho de cada editor visual é a barra de ferramentas de desktop.
 	if (CanvasItemEditor::get_singleton()) {
 		_hide(Object::cast_to<Control>(CanvasItemEditor::get_singleton()->get_child(0)));
 	}
@@ -179,32 +613,49 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	const String cmd = p_command.get("cmd", "");
 	const String value = p_command.get("value", "");
+	const String path = p_command.get("path", "");
 	Node *root = editor->get_edited_scene();
 
 	if (cmd == "screen") {
 		editor_interface->set_main_screen_editor(value);
-	} else if (cmd == "tool2d") {
-		CanvasItemEditor::Tool tool = CanvasItemEditor::TOOL_SELECT;
-		if (value == "move") {
-			tool = CanvasItemEditor::TOOL_MOVE;
-		} else if (value == "rotate") {
-			tool = CanvasItemEditor::TOOL_ROTATE;
-		} else if (value == "scale") {
-			tool = CanvasItemEditor::TOOL_SCALE;
-		} else if (value == "pan") {
-			tool = CanvasItemEditor::TOOL_PAN;
+	} else if (cmd == "button") {
+		Button *button = Object::cast_to<Button>(_object_from(value));
+		if (button && !button->is_disabled()) {
+			if (button->is_toggle_mode()) {
+				button->set_pressed(button->get_button_group().is_valid() ? true : !button->is_pressed());
+			}
+			button->emit_signal(SNAME("pressed"));
 		}
-		CanvasItemEditor::get_singleton()->set_current_tool(tool);
-	} else if (cmd == "tool3d") {
-		int tool = Node3DEditor::MENU_TOOL_SELECT;
-		if (value == "move") {
-			tool = Node3DEditor::MENU_TOOL_MOVE;
-		} else if (value == "rotate") {
-			tool = Node3DEditor::MENU_TOOL_ROTATE;
-		} else if (value == "scale") {
-			tool = Node3DEditor::MENU_TOOL_SCALE;
+	} else if (cmd == "menu") {
+		_send_menu(value);
+	} else if (cmd == "menu_activate") {
+		PopupMenu *menu = _resolve_menu(value, nullptr);
+		const int index = String(p_command.get("index", "-1")).to_int();
+		if (menu && index >= 0 && index < menu->get_item_count() && !menu->is_item_disabled(index)) {
+			menu->activate_item(index);
+			menu->emit_signal(SNAME("popup_hide"));
 		}
-		Node3DEditor::get_singleton()->_menu_item_pressed(tool);
+	} else if (cmd == "docks") {
+		Array docks;
+		_collect_docks(editor, docks);
+		Dictionary event;
+		event["type"] = "docks";
+		event["items"] = docks;
+		_emit_event(event);
+	} else if (cmd == "panel") {
+		_open_panel(value);
+	} else if (cmd == "close_native") {
+		Window *dialog = _top_dialog();
+		if (dialog) {
+			dialog->emit_signal(SNAME("close_requested"));
+			if (dialog->is_visible()) {
+				dialog->hide();
+			}
+		} else if (panel_dock.is_valid()) {
+			_close_panel();
+		} else {
+			editor_interface->set_main_screen_editor(root && root->is_class("Node3D") ? "3D" : "2D");
+		}
 	} else if (cmd == "focus") {
 		if (value == "3D") {
 			Node3DEditor::get_singleton()->get_editor_viewport(0)->focus_selection();
@@ -233,8 +684,15 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		editor_interface->stop_playing_scene();
 	} else if (cmd == "open") {
 		editor->open_scene(value);
+	} else if (cmd == "scene_tab" || cmd == "close_tab") {
+		const int index = value.to_int();
+		if (index >= 0 && index < EditorNode::get_editor_data().get_edited_scene_count()) {
+			editor->_set_current_scene(index);
+			if (cmd == "close_tab") {
+				editor->trigger_menu_option(EditorNode::SCENE_CLOSE, false);
+			}
+		}
 	} else if (cmd == "new_scene") {
-		const String path = p_command.get("path", "");
 		if (!path.begins_with("res://") || FileAccess::exists(path) || !ClassDB::is_parent_class(value, "Node") || !ClassDB::can_instantiate(value)) {
 			return;
 		}
@@ -251,6 +709,74 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		}
 	} else if (cmd == "select") {
 		_select_node(_find_node(value));
+	} else if (cmd == "select_toggle") {
+		Node *node = _find_node(value);
+		if (node) {
+			EditorSelection *selection = editor->get_editor_selection();
+			if (selection->is_selected(node)) {
+				selection->remove_node(node);
+			} else {
+				selection->add_node(node);
+			}
+			selection->update();
+		}
+	} else if (cmd == "toggle_visible") {
+		Node *node = _find_node(value);
+		if (node) {
+			bool valid = false;
+			const Variant visible = node->get(SNAME("visible"), &valid);
+			if (valid) {
+				undo_redo->create_action("Visibilidade");
+				undo_redo->add_do_property(node, "visible", !bool(visible));
+				undo_redo->add_undo_property(node, "visible", visible);
+				undo_redo->commit_action();
+			}
+		}
+	} else if (cmd == "rename_node") {
+		Node *node = _selected_node();
+		const String name = value.validate_node_name();
+		if (node && !name.is_empty()) {
+			undo_redo->create_action("Renomear nó");
+			undo_redo->add_do_property(node, "name", name);
+			undo_redo->add_undo_property(node, "name", node->get_name());
+			undo_redo->commit_action();
+		}
+	} else if (cmd == "tree_tool") {
+		static const struct {
+			const char *name;
+			int tool;
+		} tools[] = {
+			{ "new", SceneTreeDock::TOOL_NEW },
+			{ "instantiate", SceneTreeDock::TOOL_INSTANTIATE },
+			{ "cut", SceneTreeDock::TOOL_CUT },
+			{ "copy", SceneTreeDock::TOOL_COPY },
+			{ "paste", SceneTreeDock::TOOL_PASTE },
+			{ "paste_sibling", SceneTreeDock::TOOL_PASTE_AS_SIBLING },
+			{ "duplicate", SceneTreeDock::TOOL_DUPLICATE },
+			{ "move_up", SceneTreeDock::TOOL_MOVE_UP },
+			{ "move_down", SceneTreeDock::TOOL_MOVE_DOWN },
+			{ "reparent", SceneTreeDock::TOOL_REPARENT },
+			{ "reparent_new", SceneTreeDock::TOOL_REPARENT_TO_NEW_NODE },
+			{ "change_type", SceneTreeDock::TOOL_CHANGE_TYPE },
+			{ "attach_script", SceneTreeDock::TOOL_ATTACH_SCRIPT },
+			{ "detach_script", SceneTreeDock::TOOL_DETACH_SCRIPT },
+			{ "extend_script", SceneTreeDock::TOOL_EXTEND_SCRIPT },
+			{ "make_root", SceneTreeDock::TOOL_MAKE_ROOT },
+			{ "save_branch", SceneTreeDock::TOOL_NEW_SCENE_FROM },
+			{ "unique_name", SceneTreeDock::TOOL_TOGGLE_SCENE_UNIQUE_NAME },
+			{ "editable_children", SceneTreeDock::TOOL_SCENE_EDITABLE_CHILDREN },
+			{ "make_local", SceneTreeDock::TOOL_SCENE_MAKE_LOCAL },
+			{ "open_instance", SceneTreeDock::TOOL_SCENE_OPEN },
+			{ "documentation", SceneTreeDock::TOOL_OPEN_DOCUMENTATION },
+			{ "delete", SceneTreeDock::TOOL_ERASE },
+		};
+		for (const auto &entry : tools) {
+			if (value == entry.name) {
+				// A exclusão já foi confirmada na interface Compose.
+				SceneTreeDock::get_singleton()->_tool_selected(entry.tool, value == "delete");
+				break;
+			}
+		}
 	} else if (cmd == "add_node") {
 		if (!root || !ClassDB::is_parent_class(value, "Node") || !ClassDB::can_instantiate(value)) {
 			return;
@@ -266,41 +792,89 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		undo_redo->add_undo_method(parent, "remove_child", node);
 		undo_redo->commit_action();
 		_select_node(node);
-	} else if (cmd == "delete_node") {
-		Node *node = _selected_node();
-		if (!node || node == root || node->get_owner() != root) {
-			return;
+	} else if (cmd == "node_types") {
+		LocalVector<StringName> classes;
+		ClassDB::get_inheriters_from_class("Node", classes);
+		classes.push_back("Node");
+		Vector<String> names;
+		for (const StringName &name : classes) {
+			if (ClassDB::can_instantiate(name) && ClassDB::get_api_type(name) != ClassDB::API_EDITOR) {
+				names.push_back(String(name));
+			}
 		}
-		Node *parent = node->get_parent();
-		// Guarda os donos para o desfazer restaurar a subárvore inteira.
-		List<Node *> owned;
-		node->get_owned_by(root, &owned);
-		_select_node(nullptr);
-		undo_redo->create_action("Excluir nó");
-		undo_redo->add_do_method(parent, "remove_child", node);
-		undo_redo->add_undo_method(parent, "add_child", node, true);
-		undo_redo->add_undo_method(parent, "move_child", node, node->get_index(false));
-		for (Node *E : owned) {
-			undo_redo->add_undo_method(E, "set_owner", root);
+		names.sort();
+		Array items;
+		for (const String &name : names) {
+			Dictionary item;
+			item["name"] = name;
+			item["parent"] = String(ClassDB::get_parent_class(StringName(name)));
+			items.push_back(item);
 		}
-		undo_redo->add_undo_reference(node);
-		undo_redo->commit_action();
+		Dictionary event;
+		event["type"] = "node_types";
+		event["items"] = items;
+		_emit_event(event);
 	} else if (cmd == "set_property") {
-		Node *node = _find_node(p_command.get("node", ""));
-		if (!node) {
-			return;
+		_set_property(StringName(path), p_command.get("value", ""));
+	} else if (cmd == "revert_property") {
+		Object *object = _inspected_object();
+		if (object) {
+			bool valid = false;
+			const Variant fallback = ClassDB::class_get_default_property_value(object->get_class_name(), StringName(path), &valid);
+			if (valid) {
+				_assign_property(StringName(path), fallback);
+			}
 		}
-		const StringName property = StringName(String(p_command.get("property", "")));
-		bool valid = false;
-		const Variant old_value = node->get(property, &valid);
-		Variant new_value;
-		if (!valid || !_decode_value(old_value.get_type(), value, new_value)) {
-			return;
+	} else if (cmd == "inspect_into") {
+		if (_inspected_object()) {
+			inspect_path.push_back(path);
 		}
-		undo_redo->create_action("Alterar propriedade");
-		undo_redo->add_do_property(node, property, new_value);
-		undo_redo->add_undo_property(node, property, old_value);
-		undo_redo->commit_action();
+	} else if (cmd == "inspect_back") {
+		if (!inspect_path.is_empty()) {
+			inspect_path.resize(inspect_path.size() - 1);
+		}
+	} else if (cmd == "res_options") {
+		const String hint = p_command.get("hint", "Resource");
+		LocalVector<StringName> classes;
+		ClassDB::get_inheriters_from_class("Resource", classes);
+		classes.push_back("Resource");
+		Array types;
+		for (const StringName &name : classes) {
+			if (_class_matches(name, hint) && ClassDB::can_instantiate(name) && ClassDB::get_api_type(name) != ClassDB::API_EDITOR) {
+				types.push_back(String(name));
+			}
+		}
+		types.sort();
+		Array files;
+		_collect_files(EditorFileSystem::get_singleton()->get_filesystem(), hint, files);
+		Dictionary event;
+		event["type"] = "res_options";
+		event["property"] = path;
+		event["types"] = types;
+		event["files"] = files;
+		_emit_event(event);
+	} else if (cmd == "res_new") {
+		if (ClassDB::is_parent_class(value, "Resource") && ClassDB::can_instantiate(value)) {
+			Ref<Resource> resource = Object::cast_to<Resource>(ClassDB::instantiate(value));
+			if (resource.is_valid()) {
+				_assign_property(StringName(path), resource);
+			}
+		}
+	} else if (cmd == "res_load") {
+		Ref<Resource> resource = ResourceLoader::load(value);
+		if (resource.is_valid()) {
+			_assign_property(StringName(path), resource);
+		}
+	} else if (cmd == "res_clear") {
+		_assign_property(StringName(path), Ref<Resource>());
+	} else if (cmd == "set_node_ref") {
+		_assign_property(StringName(path), _find_node(value));
+	} else if (cmd == "set_node_path") {
+		Node *from = _selected_node();
+		Node *to = _find_node(value);
+		if (from && to) {
+			_assign_property(StringName(path), from->get_path_to(to));
+		}
 	} else if (cmd == "attach_script") {
 		Node *node = _selected_node();
 		if (!node || !FileAccess::exists(value)) {
@@ -315,7 +889,177 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		undo_redo->add_do_method(node, "set_script", script);
 		undo_redo->add_undo_method(node, "set_script", node->get_script());
 		undo_redo->commit_action();
+	} else if (cmd == "check") {
+		ScriptLanguage *language = ScriptServer::get_language_for_extension("gd");
+		if (!language) {
+			return;
+		}
+		List<ScriptLanguage::ScriptError> errors;
+		language->validate(p_command.get("code", ""), value, nullptr, &errors);
+		Array items;
+		for (const ScriptLanguage::ScriptError &error : errors) {
+			Dictionary item;
+			item["line"] = error.line;
+			item["column"] = error.column;
+			item["message"] = error.message;
+			items.push_back(item);
+		}
+		Dictionary event;
+		event["type"] = "check";
+		event["path"] = value;
+		event["items"] = items;
+		_emit_event(event);
+	} else if (cmd == "complete") {
+		ScriptLanguage *language = ScriptServer::get_language_for_extension("gd");
+		if (!language) {
+			return;
+		}
+		// A interface manda o código dividido no cursor; a engine espera o marcador 0xFFFF.
+		const String code = String(p_command.get("code", "")) + String::chr(0xFFFF) + String(p_command.get("after", ""));
+		List<ScriptLanguage::CodeCompletionOption> options;
+		bool forced = false;
+		String call_hint;
+		language->complete_code(code, value, _selected_node() ? _selected_node() : root, &options, forced, call_hint);
+		Array items;
+		for (const ScriptLanguage::CodeCompletionOption &option : options) {
+			if (items.size() >= 400) {
+				break;
+			}
+			items.push_back(option.insert_text);
+		}
+		Dictionary event;
+		event["type"] = "complete";
+		event["path"] = value;
+		event["items"] = items;
+		_emit_event(event);
+	} else if (cmd == "script_saved") {
+		EditorFileSystem::get_singleton()->update_file(value);
+		Ref<Script> script = ResourceLoader::load(value);
+		if (script.is_valid()) {
+			script->reload_from_file();
+			script->reload(true);
+		}
+		if (ScriptEditor::get_singleton()) {
+			ScriptEditor::get_singleton()->reload_scripts();
+		}
+	} else if (cmd == "reset_icons") {
+		sent_icons.clear();
+	} else if (cmd == "file_create_dir") {
+		const String target = ProjectSettings::get_singleton()->globalize_path(value);
+		if (DirAccess::make_dir_recursive_absolute(target) == OK) {
+			EditorFileSystem::get_singleton()->scan_changes();
+		}
+	} else if (cmd == "file_rename") {
+		const String from = ProjectSettings::get_singleton()->globalize_path(value);
+		const String to = ProjectSettings::get_singleton()->globalize_path(path);
+		if (DirAccess::rename_absolute(from, to) == OK) {
+			EditorFileSystem::get_singleton()->scan_changes();
+		}
+	} else if (cmd == "file_delete") {
+		const String target = ProjectSettings::get_singleton()->globalize_path(value);
+		if (DirAccess::remove_absolute(target) == OK) {
+			EditorFileSystem::get_singleton()->scan_changes();
+		}
+	} else if (cmd == "read_file") {
+		if (FileAccess::exists(value)) {
+			Dictionary event;
+			event["type"] = "file_content";
+			event["path"] = value;
+			event["text"] = FileAccess::get_file_as_string(value);
+			_emit_event(event);
+		}
+	} else if (cmd == "write_file") {
+		Ref<FileAccess> file = FileAccess::open(value, FileAccess::WRITE);
+		if (file.is_valid()) {
+			file->store_string(String(p_command.get("code", "")));
+			file->close();
+			EditorFileSystem::get_singleton()->update_file(value);
+			if (value.get_extension().to_lower() == "gd") {
+				Ref<Script> script = ResourceLoader::load(value);
+				if (script.is_valid()) {
+					script->reload_from_file();
+					script->reload(true);
+				}
+			}
+			Dictionary event;
+			event["type"] = "file_written";
+			event["path"] = value;
+			_emit_event(event);
+		}
+	} else if (cmd == "scripts") {
+		Array files;
+		_collect_files(EditorFileSystem::get_singleton()->get_filesystem(), "Script", files);
+		files.sort();
+		Dictionary event;
+		event["type"] = "scripts";
+		event["items"] = files;
+		_emit_event(event);
+	} else if (cmd == "files") {
+		String dir = value.strip_edges();
+		if (dir.is_empty()) {
+			dir = "res://";
+		}
+		if (!dir.begins_with("res://")) {
+			dir = "res://" + dir.trim_prefix("/");
+		}
+		if (dir.length() > 6 && dir.ends_with("/")) {
+			dir = dir.substr(0, dir.length() - 1);
+		}
+		Array dirs;
+		Array items;
+		Ref<DirAccess> da = DirAccess::open(dir);
+		if (da.is_valid()) {
+			da->list_dir_begin();
+			String entry = da->get_next();
+			while (!entry.is_empty()) {
+				if (!entry.begins_with(".")) {
+					const String full = dir.path_join(entry);
+					if (da->current_is_dir()) {
+						dirs.push_back(full);
+					} else if (!entry.ends_with(".import") && !entry.ends_with(".uid")) {
+						items.push_back(full);
+					}
+				}
+				entry = da->get_next();
+			}
+			da->list_dir_end();
+		}
+		dirs.sort();
+		items.sort();
+		Dictionary event;
+		event["type"] = "files";
+		event["path"] = dir;
+		event["dirs"] = dirs;
+		event["items"] = items;
+		_emit_event(event);
+	} else if (cmd == "icons") {
+		// Ícones oficiais do tema da Godot, por nome ("theme") ou pela classe, subindo a herança ("class").
+		const bool by_class = String(p_command.get("kind", "theme")) == "class";
+		Ref<Theme> theme = editor->get_editor_theme();
+		Dictionary map;
+		for (const String &raw_name : value.split(",", false)) {
+			const String name = raw_name.strip_edges();
+			if (theme.is_null() || name.is_empty()) {
+				continue;
+			}
+			StringName current = StringName(name);
+			while (current != StringName() && !theme->has_icon(current, SNAME("EditorIcons"))) {
+				current = by_class ? ClassDB::get_parent_class(current) : StringName();
+			}
+			if (current == StringName()) {
+				continue;
+			}
+			const String key = _icon_key(theme->get_icon(current, SNAME("EditorIcons")), true);
+			if (!key.is_empty()) {
+				map[name] = key;
+			}
+		}
+		Dictionary event;
+		event["type"] = "icons";
+		event["map"] = map;
+		_emit_event(event);
 	} else if (cmd == "exit") {
+		_close_panel();
 		editor->save_all_scenes();
 		host->call("closeRequested");
 	} else if (cmd == "rescan") {
@@ -330,38 +1074,46 @@ String EditorMobileBridge::_build_state() {
 	state["project"] = ProjectSettings::get_singleton()->get_resource_path();
 	state["name"] = String(GLOBAL_GET("application/config/name"));
 	state["playing"] = EditorInterface::get_singleton()->is_playing_scene();
+	EditorPlugin *plugin = EditorNode::get_editor_main_screen()->get_selected_plugin();
+	state["screen"] = plugin ? plugin->get_plugin_name() : String();
+
+	Window *dialog = _top_dialog();
+	state["dialog"] = dialog ? (dialog->get_title().is_empty() ? String("Godot") : dialog->atr(dialog->get_title())) : String();
+	state["panel"] = panel_title;
 
 	Node *root = editor->get_edited_scene();
 	state["scene"] = root ? root->get_scene_file_path() : String();
+
+	EditorData &data = EditorNode::get_editor_data();
+	Array tabs;
+	for (int i = 0; i < data.get_edited_scene_count(); i++) {
+		Dictionary tab;
+		tab["title"] = data.get_scene_title(i);
+		tab["current"] = i == data.get_edited_scene();
+		tabs.push_back(tab);
+	}
+	state["tabs"] = tabs;
+
+	const List<Node *> selection = editor->get_editor_selection()->get_full_selected_node_list();
 	Array nodes;
 	if (root) {
-		_collect_tree(root, root, 0, nodes);
+		_collect_tree(root, root, 0, selection, nodes);
 	}
 	state["nodes"] = nodes;
 
-	Node *selected = _selected_node();
-	state["selected"] = selected ? itos((int64_t)(uint64_t)selected->get_instance_id()) : String();
-	Array properties;
-	if (selected) {
-		List<PropertyInfo> list;
-		selected->get_property_list(&list);
-		for (const PropertyInfo &info : list) {
-			if (!(info.usage & PROPERTY_USAGE_EDITOR) || (info.usage & PROPERTY_USAGE_READ_ONLY)) {
-				continue;
-			}
-			String text;
-			if (!_encode_value(selected->get(info.name), text)) {
-				continue;
-			}
-			Dictionary item;
-			item["name"] = String(info.name);
-			item["type"] = Variant::get_type_name(info.type);
-			item["value"] = text;
-			item["options"] = info.hint == PROPERTY_HINT_ENUM ? info.hint_string : String();
-			properties.push_back(item);
-		}
+	Array toolbar;
+	Control *toolbar_root = _toolbar_root();
+	if (toolbar_root) {
+		_collect_toolbar(toolbar_root, toolbar);
 	}
-	state["properties"] = properties;
+	state["toolbar"] = toolbar;
+
+	Node *selected = _selected_node();
+	state["selected"] = selected ? _id_of(selected) : String();
+	Object *inspected = _inspected_object();
+	state["inspected"] = inspected ? inspected->get_class() : String();
+	state["depth"] = inspect_path.size();
+	state["properties"] = inspected ? _build_properties(inspected) : Array();
 	return JSON::stringify(state);
 }
 
@@ -370,7 +1122,9 @@ void EditorMobileBridge::_notification(int p_what) {
 		return;
 	}
 	EditorNode *editor = EditorNode::get_singleton();
-	if (editor->is_changing_scene() || EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing()) {
+	// Os diálogos precisam responder mesmo durante importação ou troca de cena.
+	const bool busy = editor->is_changing_scene() || EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing();
+	if (busy) {
 		return;
 	}
 	if (!configured) {
@@ -380,11 +1134,15 @@ void EditorMobileBridge::_notification(int p_what) {
 		EditorSettings::get_singleton()->set_setting("run/window_placement/game_embed_mode", -1);
 	}
 
-	const String raw = host->call("pollCommand");
-	if (!raw.is_empty()) {
+	for (int i = 0; i < 8; i++) {
+		const String raw = host->call("pollCommand");
+		if (raw.is_empty()) {
+			break;
+		}
 		const Variant parsed = JSON::parse_string(raw);
 		if (parsed.get_type() == Variant::DICTIONARY) {
 			_run_command(parsed);
+			elapsed = 1.0; // Publica o resultado sem esperar o próximo ciclo.
 		}
 	}
 
@@ -394,6 +1152,10 @@ void EditorMobileBridge::_notification(int p_what) {
 	}
 	elapsed = 0.0;
 	_hide_desktop_ui();
+	Window *dialog = _top_dialog();
+	if (dialog) {
+		_fit_dialog(dialog);
+	}
 	const String state = _build_state();
 	if (state != last_state) {
 		last_state = state;

@@ -2,8 +2,15 @@ package org.godotengine.editor.mobile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -17,28 +24,38 @@ fun TextDialog(
 	onConfirm: (String) -> Unit,
 ) {
 	var text by remember { mutableStateOf(initial) }
-	AlertDialog(
-		onDismissRequest = onDismiss,
-		title = { Text(title) },
-		text = {
-			Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-				OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true)
-				extra()
-				if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+	GDialog(title = title, onDismiss = onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			GTextField(
+				value = text,
+				onValueChange = { text = it },
+				placeholder = label,
+				modifier = Modifier.fillMaxWidth(),
+				onDone = { if (text.isNotBlank()) onConfirm(text) },
+			)
+			extra()
+			if (error.isNotEmpty()) {
+				GText(error, color = GodotColors.danger, size = 12)
 			}
-		},
-		confirmButton = { TextButton(onClick = { onConfirm(text) }, enabled = text.isNotBlank()) { Text("OK") } },
-		dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-	)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton("OK", enabled = text.isNotBlank(), selected = true, onClick = { onConfirm(text) })
+			}
+		}
+	}
 }
 
 @Composable
 fun ConfirmDialog(title: String, message: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-	AlertDialog(
-		onDismissRequest = onDismiss,
-		title = { Text(title) },
-		text = { Text(message) },
-		confirmButton = { TextButton(onClick = onConfirm) { Text(confirm) } },
-		dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-	)
+	GDialog(title = title, onDismiss = onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+			GText(message, color = GodotColors.textDim, size = 13)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(confirm, danger = true, onClick = onConfirm)
+			}
+		}
+	}
 }
