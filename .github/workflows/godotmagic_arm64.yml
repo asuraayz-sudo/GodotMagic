@@ -54,7 +54,8 @@ jobs:
       - name: Check APK is arm64 only
         run: |
           mkdir out
-          cp bin/android_editor_builds/android_editor-android-release*.apk out/GodotMagic-arm64.apk
+          ls -l bin/android_editor_builds/
+          cp bin/android_editor_builds/android_editor-android-debug*.apk out/GodotMagic-arm64.apk
           abis=$(unzip -Z1 out/GodotMagic-arm64.apk 'lib/*' | cut -d/ -f2 | sort -u)
           echo "ABIs: $abis"
           test "$abis" = "arm64-v8a"
@@ -64,3 +65,11 @@ jobs:
           name: GodotMagic-arm64
           path: out/GodotMagic-arm64.apk
           if-no-files-found: error
+
+      - name: Keep raw APK if a later step failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotMagic-raw-apk
+          path: bin/android_editor_builds/*.apk
+          if-no-files-found: ignore
