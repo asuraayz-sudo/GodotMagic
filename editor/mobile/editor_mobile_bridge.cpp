@@ -5,6 +5,7 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/crypto/crypto_core.h"
+#include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
@@ -18,6 +19,7 @@
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_data.h"
 #include "editor/editor_interface.h"
+#include "editor/editor_log.h"
 #include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -42,6 +44,7 @@
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/texture.h"
 #include "scene/resources/theme.h"
+#include "servers/audio/audio_server.h"
 
 static const int MAX_TREE_NODES = 1500;
 
@@ -140,6 +143,59 @@ static void _collect_files(EditorFileSystemDirectory *p_dir, const String &p_hin
 	}
 }
 
+// Classifica o dock para a interface Compose escolher a tela certa.
+static String _dock_kind(const String &p_class) {
+	if (p_class.contains("FileSystem")) {
+		return "files";
+	}
+	if (p_class.contains("SceneTree")) {
+		return "scene";
+	}
+	if (p_class.contains("Inspector")) {
+		return "inspector";
+	}
+	if (p_class.contains("History")) {
+		return "history";
+	}
+	if (p_class.contains("Signals")) {
+		return "signals";
+	}
+	if (p_class.contains("Groups")) {
+		return "groups";
+	}
+	if (p_class.contains("Import")) {
+		return "import";
+	}
+	if (p_class.contains("EditorLog")) {
+		return "output";
+	}
+	if (p_class.contains("Debugger")) {
+		return "debugger";
+	}
+	if (p_class.contains("Audio")) {
+		return "audio";
+	}
+	if (p_class.contains("Animation")) {
+		return "animation";
+	}
+	if (p_class.contains("TileMap") || p_class.contains("TileSet")) {
+		return "tilemap";
+	}
+	if (p_class.contains("Theme")) {
+		return "theme";
+	}
+	if (p_class.contains("SpriteFrames")) {
+		return "spriteframes";
+	}
+	if (p_class.contains("Shader")) {
+		return "shader";
+	}
+	if (p_class.contains("FindInFiles")) {
+		return "search";
+	}
+	return "other";
+}
+
 static void _collect_docks(Node *p_node, Array &r_docks) {
 	EditorDock *dock = Object::cast_to<EditorDock>(p_node);
 	if (dock) {
@@ -147,6 +203,7 @@ static void _collect_docks(Node *p_node, Array &r_docks) {
 		item["id"] = _id_of(dock);
 		item["title"] = dock->get_display_title().is_empty() ? String(dock->get_name()) : dock->get_display_title();
 		item["icon"] = String(dock->get_icon_name());
+		item["kind"] = _dock_kind(dock->get_class());
 		r_docks.push_back(item);
 		return;
 	}
@@ -591,6 +648,190 @@ void EditorMobileBridge::_close_panel() {
 	dock->set_visible(panel_was_visible);
 }
 
+void EditorMobileBridge::_send_history() {
+	EditorUndoRedoManager *manager = EditorUndoRedoManager::get_singleton();
+	const int history_id = EditorNode::get_editor_data().get_current_edited_scene_history_id();
+	const EditorUndoRedoManager::History &history = manager->get_or_create_history(history_id);
+	Array items;
+	for (const EditorUndoRedoManager::Action &action : history.undo_stack) {
+		Dictionary item;
+		item["name"] = action.action_name;
+		item["redo"] = false;
+		item["global"] = action.history_id == EditorUndoRedoManager::GLOBAL_HISTORY;
+		items.push_back(item);
+	}
+	for (const EditorUndoRedoManager::Action &action : history.redo_stack) {
+		Dictionary item;
+		item["name"] = action.action_name;
+		item["redo"] = true;
+		item["global"] = action.history_id == EditorUndoRedoManager::GLOBAL_HISTORY;
+		items.push_back(item);
+	}
+	Dictionary event;
+	event["type"] = "history";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_groups() {
+	Node *node = _selected_node();
+	Array items;
+	if (node) {
+		List<Node::GroupInfo> groups;
+		node->get_groups(&groups);
+		for (const Node::GroupInfo &group : groups) {
+			items.push_back(String(group.name));
+		}
+	}
+	Dictionary event;
+	event["type"] = "groups";
+	event["node"] = node ? String(node->get_name()) : String();
+	event["has_node"] = node != nullptr;
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_signals() {
+	Node *node = _selected_node();
+	Array items;
+	if (node) {
+		List<MethodInfo> signals;
+		node->get_signal_list(&signals);
+		for (const MethodInfo &signal : signals) {
+			List<Object::Connection> connections;
+			node->get_signal_connection_list(signal.name, &connections);
+			Array links;
+			for (const Object::Connection &connection : connections) {
+				links.push_back(connection.callable.operator String());
+			}
+			Dictionary item;
+			item["name"] = String(signal.name);
+			item["links"] = links;
+			items.push_back(item);
+		}
+	}
+	Dictionary event;
+	event["type"] = "signals";
+	event["node"] = node ? String(node->get_name()) : String();
+	event["has_node"] = node != nullptr;
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_output() {
+	EditorLog *log = EditorNode::get_log();
+	Array items;
+	if (log) {
+		const int count = log->get_message_count();
+		const int start = MAX(0, count - 400);
+		for (int i = start; i < count; i++) {
+			Dictionary item;
+			item["text"] = log->get_message_text(i);
+			item["type"] = log->get_message_type(i);
+			items.push_back(item);
+		}
+	}
+	Dictionary event;
+	event["type"] = "output";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_audio() {
+	AudioServer *server = AudioServer::get_singleton();
+	Array items;
+	if (server) {
+		const int count = server->get_bus_count();
+		for (int i = 0; i < count; i++) {
+			Dictionary item;
+			item["index"] = i;
+			item["name"] = server->get_bus_name(i);
+			item["volume"] = server->get_bus_volume_db(i);
+			item["mute"] = server->is_bus_mute(i);
+			item["solo"] = server->is_bus_solo(i);
+			items.push_back(item);
+		}
+	}
+	Dictionary event;
+	event["type"] = "audio";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_imports() {
+	Array items;
+	_collect_files(EditorFileSystem::get_singleton()->get_filesystem(), "Resource", items);
+	Vector<String> paths;
+	for (int i = 0; i < items.size(); i++) {
+		paths.push_back(items[i]);
+	}
+	paths.sort();
+	Array sorted;
+	for (const String &path : paths) {
+		sorted.push_back(path);
+	}
+	Dictionary event;
+	event["type"] = "imports";
+	event["items"] = sorted;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_import_info(const String &p_path) {
+	Array params;
+	String importer;
+	Ref<ConfigFile> config;
+	config.instantiate();
+	if (config->load(p_path + ".import") == OK) {
+		importer = String(config->get_value("remap", "importer", ""));
+		if (config->has_section("params")) {
+			for (const String &key : config->get_section_keys("params")) {
+				Dictionary item;
+				item["name"] = key;
+				item["value"] = String(config->get_value("params", key));
+				params.push_back(item);
+			}
+		}
+	}
+	Dictionary event;
+	event["type"] = "import_info";
+	event["path"] = p_path;
+	event["importer"] = importer;
+	event["items"] = params;
+	_emit_event(event);
+}
+
+String EditorMobileBridge::_state_signature() {
+	EditorNode *editor = EditorNode::get_singleton();
+	EditorData &data = EditorNode::get_editor_data();
+	EditorPlugin *plugin = EditorNode::get_editor_main_screen()->get_selected_plugin();
+	Node *root = editor->get_edited_scene();
+	const List<Node *> selection = editor->get_editor_selection()->get_full_selected_node_list();
+	Window *dialog = _top_dialog();
+	String signature;
+	signature += plugin ? plugin->get_plugin_name() : String();
+	signature += "|";
+	signature += itos(data.get_edited_scene_count());
+	signature += "|";
+	signature += root ? root->get_scene_file_path() : String();
+	signature += "|";
+	signature += root ? itos(root->get_child_count(true)) : "0";
+	signature += "|";
+	signature += itos(selection.size());
+	if (!selection.is_empty()) {
+		signature += "|";
+		signature += _id_of(selection.front()->get());
+	}
+	signature += "|";
+	signature += panel_title;
+	signature += "|";
+	signature += itos(inspect_path.size());
+	signature += "|";
+	signature += itos(EditorInterface::get_singleton()->is_playing_scene());
+	signature += "|";
+	signature += dialog ? dialog->get_title() : String();
+	return signature;
+}
+
 void EditorMobileBridge::_hide_desktop_ui() {
 	EditorNode *editor = EditorNode::get_singleton();
 	if (!editor->is_distraction_free_mode_enabled()) {
@@ -638,10 +879,92 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 	} else if (cmd == "docks") {
 		Array docks;
 		_collect_docks(editor, docks);
+		// Painéis que não são EditorDock (saída, depurador, áudio...) ganham
+		// uma entrada virtual para ficarem acessíveis na aba Compose.
+		const struct {
+			const char *kind;
+			const char *title;
+			const char *icon;
+		} virtual_docks[] = {
+			{ "history", "Histórico", "History" },
+			{ "groups", "Grupos", "Groups" },
+			{ "signals", "Sinais", "Signals" },
+			{ "import", "Importação", "Import" },
+			{ "output", "Saída", "Script" },
+			{ "debugger", "Depurador", "Error" },
+			{ "audio", "Áudio", "AudioStreamPlayer" },
+		};
+		for (const auto &entry : virtual_docks) {
+			const String kind = entry.kind;
+			bool present = false;
+			for (int i = 0; i < docks.size(); i++) {
+				const Dictionary existing = docks[i];
+				if (String(existing.get("kind", "")) == kind) {
+					present = true;
+					break;
+				}
+			}
+			if (!present) {
+				Dictionary item;
+				item["id"] = "virtual:" + kind;
+				item["title"] = String(entry.title);
+				item["icon"] = String(entry.icon);
+				item["kind"] = kind;
+				docks.push_back(item);
+			}
+		}
 		Dictionary event;
 		event["type"] = "docks";
 		event["items"] = docks;
 		_emit_event(event);
+	} else if (cmd == "history") {
+		_send_history();
+	} else if (cmd == "groups") {
+		_send_groups();
+	} else if (cmd == "signals") {
+		_send_signals();
+	} else if (cmd == "output") {
+		_send_output();
+	} else if (cmd == "output_clear") {
+		if (EditorNode::get_log()) {
+			EditorNode::get_log()->clear();
+		}
+		_send_output();
+	} else if (cmd == "audio") {
+		_send_audio();
+	} else if (cmd == "imports") {
+		_send_imports();
+	} else if (cmd == "import_info") {
+		_send_import_info(value);
+	} else if (cmd == "import_reimport") {
+		Vector<String> files;
+		files.push_back(value);
+		EditorFileSystem::get_singleton()->reimport_files(files);
+		_send_import_info(value);
+	} else if (cmd == "group_add" || cmd == "group_remove") {
+		Node *node = _selected_node();
+		const String group_name = value.strip_edges();
+		if (node && !group_name.is_empty()) {
+			undo_redo->create_action(cmd == "group_add" ? "Adicionar grupo" : "Remover grupo");
+			if (cmd == "group_add") {
+				undo_redo->add_do_method(node, "add_to_group", StringName(group_name), true);
+				undo_redo->add_undo_method(node, "remove_from_group", StringName(group_name));
+			} else {
+				undo_redo->add_do_method(node, "remove_from_group", StringName(group_name));
+				undo_redo->add_undo_method(node, "add_to_group", StringName(group_name), true);
+			}
+			undo_redo->commit_action();
+			_send_groups();
+		}
+	} else if (cmd == "audio_volume") {
+		AudioServer::get_singleton()->set_bus_volume_db(path.to_int(), value.to_float());
+		_send_audio();
+	} else if (cmd == "audio_mute") {
+		AudioServer::get_singleton()->set_bus_mute(path.to_int(), value == "true");
+		_send_audio();
+	} else if (cmd == "audio_solo") {
+		AudioServer::get_singleton()->set_bus_solo(path.to_int(), value == "true");
+		_send_audio();
 	} else if (cmd == "panel") {
 		_open_panel(value);
 	} else if (cmd == "close_native") {
@@ -663,7 +986,15 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			CanvasItemEditor::get_singleton()->focus_selection();
 		}
 	} else if (cmd == "save") {
-		editor->save_all_scenes();
+		// Salva cena por cena, sem gerar thumbnail/parar o jogo. Evita o crash
+		// que acontecia ao salvar uma cena recém-criada no celular.
+		EditorData &data = EditorNode::get_editor_data();
+		for (int i = 0; i < data.get_edited_scene_count(); i++) {
+			const String scene_path = data.get_scene_path(i);
+			if (!scene_path.is_empty()) {
+				editor->save_scene_if_open(scene_path);
+			}
+		}
 	} else if (cmd == "undo") {
 		editor->undo();
 	} else if (cmd == "redo") {
@@ -698,14 +1029,18 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		}
 		Node *node = Object::cast_to<Node>(ClassDB::instantiate(value));
 		ERR_FAIL_NULL(node);
-		node->set_name(path.get_file().get_basename().to_pascal_case());
+		String root_name = path.get_file().get_basename().to_pascal_case();
+		if (root_name.is_empty()) {
+			root_name = "NewScene";
+		}
+		node->set_name(root_name);
 		Ref<PackedScene> scene;
 		scene.instantiate();
 		const Error packed = scene->pack(node);
 		memdelete(node);
 		if (packed == OK && ResourceSaver::save(scene, path) == OK) {
 			EditorFileSystem::get_singleton()->update_file(path);
-			editor->open_scene(path);
+			EditorInterface::get_singleton()->open_scene_from_path(path);
 		}
 	} else if (cmd == "select") {
 		_select_node(_find_node(value));
@@ -1122,11 +1457,6 @@ void EditorMobileBridge::_notification(int p_what) {
 		return;
 	}
 	EditorNode *editor = EditorNode::get_singleton();
-	// Os diálogos precisam responder mesmo durante importação ou troca de cena.
-	const bool busy = editor->is_changing_scene() || EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing();
-	if (busy) {
-		return;
-	}
 	if (!configured) {
 		configured = true;
 		// No celular o jogo abre sozinho em tela cheia, sem janela flutuante.
@@ -1134,6 +1464,8 @@ void EditorMobileBridge::_notification(int p_what) {
 		EditorSettings::get_singleton()->set_setting("run/window_placement/game_embed_mode", -1);
 	}
 
+	// Comandos são lidos sempre, mesmo durante importação/troca de cena,
+	// para a interface nunca parecer travada.
 	for (int i = 0; i < 8; i++) {
 		const String raw = host->call("pollCommand");
 		if (raw.is_empty()) {
@@ -1142,7 +1474,10 @@ void EditorMobileBridge::_notification(int p_what) {
 		const Variant parsed = JSON::parse_string(raw);
 		if (parsed.get_type() == Variant::DICTIONARY) {
 			_run_command(parsed);
-			elapsed = 1.0; // Publica o resultado sem esperar o próximo ciclo.
+			// Qualquer comando invalida o cache para refletir o resultado.
+			last_signature = String();
+			force_elapsed = 1.0;
+			elapsed = 1.0;
 		}
 	}
 
@@ -1151,6 +1486,22 @@ void EditorMobileBridge::_notification(int p_what) {
 		return;
 	}
 	elapsed = 0.0;
+	force_elapsed += 0.25;
+
+	const bool busy = editor->is_changing_scene() || EditorFileSystem::get_singleton()->is_scanning() || EditorFileSystem::get_singleton()->is_importing();
+	if (busy) {
+		return;
+	}
+
+	// Só remonta o estado quando algo relevante muda; força uma atualização
+	// completa pelo menos a cada segundo para capturar valores do inspetor.
+	const String signature = _state_signature();
+	if (signature == last_signature && force_elapsed < 1.0) {
+		return;
+	}
+	last_signature = signature;
+	force_elapsed = 0.0;
+
 	_hide_desktop_ui();
 	Window *dialog = _top_dialog();
 	if (dialog) {
@@ -1171,10 +1522,14 @@ EditorMobileBridge::EditorMobileBridge() {
 	}
 }
 
+EditorMobileBridge::~EditorMobileBridge() {}
+
 #else
 
 void EditorMobileBridge::_notification(int p_what) {}
 
 EditorMobileBridge::EditorMobileBridge() {}
+
+EditorMobileBridge::~EditorMobileBridge() {}
 
 #endif // ANDROID_ENABLED

@@ -185,6 +185,15 @@ public:
 
 	void clear();
 
+	// GodotMagic: leitura somente para a interface Compose (painel Saída).
+	int get_message_count() const { return messages.size(); }
+	String get_message_text(int p_index) const {
+		return (p_index >= 0 && p_index < messages.size()) ? messages[p_index].text : String();
+	}
+	int get_message_type(int p_index) const {
+		return (p_index >= 0 && p_index < messages.size()) ? int(messages[p_index].type) : int(MSG_TYPE_STD);
+	}
+
 	EditorLog();
 	~EditorLog();
 };

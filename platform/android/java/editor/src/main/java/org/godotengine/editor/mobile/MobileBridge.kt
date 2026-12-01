@@ -66,7 +66,23 @@ data class MenuState(val id: String, val items: List<MenuItem>) {
 	val parentId: String? get() = id.substringBeforeLast('/', "").ifEmpty { null }
 }
 
-data class DockItem(val id: String, val title: String, val icon: String)
+data class DockItem(val id: String, val title: String, val icon: String, val kind: String = "other")
+
+data class HistoryEntry(val name: String, val redo: Boolean, val global: Boolean)
+
+data class NodeGroups(val node: String, val hasNode: Boolean, val items: List<String>)
+
+data class SignalInfo(val name: String, val links: List<String>)
+
+data class SignalsState(val node: String, val hasNode: Boolean, val items: List<SignalInfo>)
+
+data class LogEntry(val text: String, val type: Int)
+
+data class AudioBus(val index: Int, val name: String, val volume: Double, val mute: Boolean, val solo: Boolean)
+
+data class ImportParam(val name: String, val value: String)
+
+data class ImportInfo(val path: String, val importer: String, val params: List<ImportParam>)
 
 data class NodeTypeInfo(val name: String, val parent: String)
 
@@ -134,6 +150,27 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var completionVersion by mutableIntStateOf(0)
 		private set
 
+	var history by mutableStateOf<List<HistoryEntry>>(emptyList())
+		private set
+
+	var groups by mutableStateOf<NodeGroups?>(null)
+		private set
+
+	var signals by mutableStateOf<SignalsState?>(null)
+		private set
+
+	var output by mutableStateOf<List<LogEntry>>(emptyList())
+		private set
+
+	var audioBuses by mutableStateOf<List<AudioBus>>(emptyList())
+		private set
+
+	var importFiles by mutableStateOf<List<String>>(emptyList())
+		private set
+
+	var importInfo by mutableStateOf<ImportInfo?>(null)
+		private set
+
 	private val commands = ConcurrentLinkedQueue<String>()
 	private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -168,6 +205,24 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	}
 
 	fun requestScripts() = send("scripts")
+
+	fun requestHistory() = send("history")
+
+	fun requestGroups() = send("groups")
+
+	fun requestSignals() = send("signals")
+
+	fun requestOutput() = send("output")
+
+	fun requestAudio() = send("audio")
+
+	fun requestImports() = send("imports")
+
+	fun requestImportInfo(path: String) = send("import_info", path)
+
+	fun clearImportInfo() {
+		importInfo = null
+	}
 
 	fun readFile(path: String) = send("read_file", path)
 
@@ -231,7 +286,7 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 			}
 			"docks" -> {
 				docks = json.optJSONArray("items").mapObjects { item ->
-					DockItem(item.optString("id"), item.optString("title"), item.optString("icon"))
+					DockItem(item.optString("id"), item.optString("title"), item.optString("icon"), item.optString("kind", "other"))
 				}
 			}
 			"node_types" -> {
@@ -272,6 +327,62 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 			"complete" -> {
 				completion = json.optJSONArray("items").strings()
 				completionVersion++
+			}
+			"history" -> {
+				history = json.optJSONArray("items").mapObjects { item ->
+					HistoryEntry(
+						name = item.optString("name"),
+						redo = item.optBoolean("redo"),
+						global = item.optBoolean("global"),
+					)
+				}
+			}
+			"groups" -> {
+				groups = NodeGroups(
+					node = json.optString("node"),
+					hasNode = json.optBoolean("has_node"),
+					items = json.optJSONArray("items").strings(),
+				)
+			}
+			"signals" -> {
+				signals = SignalsState(
+					node = json.optString("node"),
+					hasNode = json.optBoolean("has_node"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						SignalInfo(
+							name = item.optString("name"),
+							links = item.optJSONArray("links").strings(),
+						)
+					},
+				)
+			}
+			"output" -> {
+				output = json.optJSONArray("items").mapObjects { item ->
+					LogEntry(item.optString("text"), item.optInt("type"))
+				}
+			}
+			"audio" -> {
+				audioBuses = json.optJSONArray("items").mapObjects { item ->
+					AudioBus(
+						index = item.optInt("index"),
+						name = item.optString("name"),
+						volume = item.optDouble("volume"),
+						mute = item.optBoolean("mute"),
+						solo = item.optBoolean("solo"),
+					)
+				}
+			}
+			"imports" -> {
+				importFiles = json.optJSONArray("items").strings()
+			}
+			"import_info" -> {
+				importInfo = ImportInfo(
+					path = json.optString("path"),
+					importer = json.optString("importer"),
+					params = json.optJSONArray("items").mapObjects { item ->
+						ImportParam(item.optString("name"), item.optString("value"))
+					},
+				)
 			}
 		}
 	}

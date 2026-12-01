@@ -9,16 +9,18 @@ class PopupMenu;
 class Texture2D;
 class Window;
 
-// GodotMagic: liga o editor à interface Jetpack Compose do Android.
+// GodotMagic: liga o editor a interface Jetpack Compose do Android.
 class EditorMobileBridge : public Node {
 	GDCLASS(EditorMobileBridge, Node);
 
 	Object *host = nullptr;
 	double elapsed = 0.0;
+	double force_elapsed = 0.0;
 	String last_state;
+	String last_signature;
 	bool configured = false;
 
-	// Painel original da Godot mostrado em tela cheia.
+	// Painel nativo original (mantido apenas como fallback de emergência).
 	PanelContainer *overlay = nullptr;
 	ObjectID panel_dock;
 	ObjectID panel_parent;
@@ -26,7 +28,6 @@ class EditorMobileBridge : public Node {
 	bool panel_was_visible = false;
 	String panel_title;
 
-	// Sub-recurso aberto no inspetor, a partir do nó selecionado.
 	Vector<String> inspect_path;
 	ObjectID inspect_node;
 
@@ -53,9 +54,22 @@ class EditorMobileBridge : public Node {
 	void _open_panel(const String &p_id);
 	void _close_panel();
 
+	// Painéis extras renderizados inteiramente na interface Compose.
+	void _send_history();
+	void _send_groups();
+	void _send_signals();
+	void _send_output();
+	void _send_audio();
+	void _send_imports();
+	void _send_import_info(const String &p_path);
+
+	// Assinatura leve para evitar remontar todo o estado a cada quadro.
+	String _state_signature();
+
 protected:
 	void _notification(int p_what);
 
 public:
 	EditorMobileBridge();
+	~EditorMobileBridge();
 };

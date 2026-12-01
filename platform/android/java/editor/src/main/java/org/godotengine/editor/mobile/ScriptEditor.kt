@@ -1,6 +1,7 @@
 package org.godotengine.editor.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,27 +14,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,6 +52,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -161,8 +173,20 @@ private fun highlightGd(source: String): AnnotatedString = buildAnnotatedString 
 }
 
 private class GdHighlightTransformation : VisualTransformation {
-	override fun filter(text: AnnotatedString): TransformedText =
-		TransformedText(highlightGd(text.text), OffsetMapping.Identity)
+	private var lastText: String? = null
+	private var lastResult: AnnotatedString? = null
+
+	override fun filter(text: AnnotatedString): TransformedText {
+		val result = if (text.text == lastText && lastResult != null) {
+			lastResult!!
+		} else {
+			highlightGd(text.text).also {
+				lastText = text.text
+				lastResult = it
+			}
+		}
+		return TransformedText(result, OffsetMapping.Identity)
+	}
 }
 
 private fun lineOf(text: String, offset: Int): Int =
@@ -184,6 +208,27 @@ private fun offsetOf(text: String, line: Int, column: Int): Int {
 	return (index + (column - 1).coerceAtLeast(0)).coerceIn(0, text.length)
 }
 
+private fun wordAt(text: String, cursor: Int): String {
+	val safe = cursor.coerceIn(0, text.length)
+	var start = safe
+	while (start > 0 && (text[start - 1].isLetterOrDigit() || text[start - 1] == '_')) start--
+	return text.substring(start, safe)
+}
+
+private fun completionFallback(text: String, cursor: Int): List<String> {
+	val word = wordAt(text, cursor)
+	if (word.isEmpty()) return emptyList()
+	val all = buildSet<String> {
+		addAll(gdControlKeywords)
+		addAll(gdKeywords)
+		addAll(gdBaseTypes)
+		addAll(gdBuiltins)
+	}
+	return all.filter { it.startsWith(word, ignoreCase = true) && !it.equals(word, ignoreCase = true) }
+		.sorted()
+		.take(60)
+}
+
 @Composable
 fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: () -> Unit) {
 	val res = remember(file, project) { GodotAssets.resPath(project, file) }
@@ -192,15 +237,31 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	var loaded by remember(res) { mutableStateOf(false) }
 	var pendingSuggest by remember { mutableStateOf(false) }
 	var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+	var fallback by remember { mutableStateOf<List<String>>(emptyList()) }
 	var showSuggest by remember { mutableStateOf(false) }
 	var showIssues by remember { mutableStateOf(false) }
 	var confirmClose by remember { mutableStateOf(false) }
+	var completionTrigger by remember { mutableIntStateOf(0) }
+	var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+	var lastChecked by remember { mutableStateOf("") }
+
+	fun currentWord(): String {
+		val cursor = value.selection.end.coerceIn(0, value.text.length)
+		return wordAt(value.text, cursor)
+	}
 
 	fun requestCompletion() {
 		val cursor = value.selection.end.coerceIn(0, value.text.length)
+		fallback = completionFallback(value.text, cursor)
 		suggestions = emptyList()
 		pendingSuggest = true
-		bridge?.send(
+		if (bridge == null) {
+			suggestions = fallback
+			pendingSuggest = false
+			showSuggest = suggestions.isNotEmpty()
+			return
+		}
+		bridge.send(
 			"complete",
 			res,
 			mapOf("code" to value.text.substring(0, cursor), "after" to value.text.substring(cursor)),
@@ -210,16 +271,55 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	fun insertSuggestion(insert: String) {
 		val cursor = value.selection.end.coerceIn(0, value.text.length)
 		val before = value.text.substring(0, cursor)
-		val start = before.indexOfLast { !(it.isLetterOrDigit() || it == '_' || it == '.') } + 1
+		val start = before.indexOfLast { !(it.isLetterOrDigit() || it == '_') } + 1
 		val next = value.text.substring(0, start) + insert + value.text.substring(cursor)
 		value = TextFieldValue(next, TextRange((start + insert.length).coerceIn(0, next.length)))
 		showSuggest = false
 	}
 
+	fun insertAtCursor(insert: String) {
+		val sel = value.selection
+		val start = minOf(sel.start, sel.end).coerceIn(0, value.text.length)
+		val end = maxOf(sel.start, sel.end).coerceIn(0, value.text.length)
+		val next = value.text.substring(0, start) + insert + value.text.substring(end)
+		value = TextFieldValue(next, TextRange((start + insert.length).coerceIn(0, next.length)))
+	}
+
 	fun save() {
 		bridge?.writeFile(res, value.text)
-		if (res.endsWith(".gd")) bridge?.send("check", res, mapOf("code" to value.text))
+		if (res.endsWith(".gd")) {
+			bridge?.send("check", res, mapOf("code" to value.text))
+			lastChecked = value.text
+		}
 		original = value.text
+	}
+
+	fun handleChange(next: TextFieldValue) {
+		val text = next.text
+		val old = value.text
+		val cursor = next.selection.end.coerceIn(0, text.length)
+		// Auto-indentação: ao inserir uma quebra de linha copia a indentação anterior.
+		if (text.length == old.length + 1 && cursor > 0 && text[cursor - 1] == '\n') {
+			val before = text.substring(0, cursor)
+			val prevLineEnd = cursor - 1
+			val prevLineStart = before.lastIndexOf('\n', (prevLineEnd - 1).coerceAtLeast(0)) + 1
+			val prevLine = before.substring(prevLineStart.coerceIn(0, prevLineEnd), prevLineEnd)
+			var indent = prevLine.takeWhile { it == ' ' || it == '\t' }
+			if (prevLine.trimEnd().endsWith(":")) indent += "\t"
+			if (indent.isNotEmpty()) {
+				val result = text.substring(0, cursor) + indent + text.substring(cursor)
+				value = TextFieldValue(result, TextRange((cursor + indent.length).coerceIn(0, result.length)))
+				return
+			}
+		}
+		value = next
+		// Autocomplete automático ao digitar palavras ou após um ponto.
+		if (cursor > 0) {
+			val typed = text[cursor - 1]
+			if (typed == '.' || (typed.isLetterOrDigit() || typed == '_') && wordAt(text, cursor).length >= 2) {
+				completionTrigger++
+			}
+		}
 	}
 
 	LaunchedEffect(res) { bridge?.readFile(res) }
@@ -232,17 +332,25 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		}
 	}
 	LaunchedEffect(value.text) {
-		if (loaded && res.endsWith(".gd")) {
-			delay(700)
+		if (loaded && res.endsWith(".gd") && value.text != lastChecked) {
+			delay(800)
+			lastChecked = value.text
 			bridge?.send("check", res, mapOf("code" to value.text))
+		}
+	}
+	LaunchedEffect(completionTrigger) {
+		if (completionTrigger > 0) {
+			delay(280)
+			requestCompletion()
 		}
 	}
 	val version = bridge?.completionVersion ?: 0
 	LaunchedEffect(version) {
 		if (pendingSuggest) {
-			suggestions = bridge?.completion.orEmpty()
+			val remote = bridge?.completion.orEmpty()
+			suggestions = if (remote.isNotEmpty()) remote else fallback
 			pendingSuggest = false
-			showSuggest = true
+			showSuggest = suggestions.isNotEmpty()
 		}
 	}
 
@@ -263,7 +371,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 				if (value.text != original) confirmClose = true else onClose()
 			})
 			Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-				GText(file.name, size = 14, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+				GText(file.name, size = 14, weight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 				GText(res, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
 			}
 			if (issues.isNotEmpty()) {
@@ -280,27 +388,18 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 			)
 		}
 		GDivider()
-		Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF1E1E1E))) {
-			BasicTextField(
-				value = value,
-				onValueChange = { value = it },
-				modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
-				textStyle = TextStyle(
-					color = GdColors.text,
-					fontSize = 13.sp,
-					fontFamily = FontFamily.Monospace,
-					lineHeight = 18.sp,
-				),
-				cursorBrush = SolidColor(GodotColors.accentBright),
-				visualTransformation = remember { GdHighlightTransformation() },
-				keyboardOptions = KeyboardOptions(
-					autoCorrectEnabled = false,
-					capitalization = KeyboardCapitalization.None,
-					keyboardType = KeyboardType.Text,
-					imeAction = ImeAction.Default,
-				),
-			)
-		}
+		EditorCodeArea(
+			value = value,
+			onValueChange = { handleChange(it) },
+			onLayout = { textLayout = it },
+			textLayout = textLayout,
+			modifier = Modifier.weight(1f).fillMaxWidth(),
+		)
+		CodeToolsBar(
+			onTab = { insertAtCursor("\t") },
+			onInsert = { insertAtCursor(it) },
+			onComplete = { requestCompletion() },
+		)
 		if (showSuggest) {
 			GDivider()
 			Row(
@@ -309,7 +408,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 				horizontalArrangement = Arrangement.spacedBy(4.dp),
 			) {
 				if (suggestions.isEmpty()) {
-					GText("Sem sugestões", color = GodotColors.textDim, size = 11, modifier = Modifier.weight(1f).padding(8.dp))
+					GText("Sem sugestões para \"${currentWord()}\"", color = GodotColors.textDim, size = 11, modifier = Modifier.weight(1f).padding(8.dp))
 				} else {
 					LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 						items(suggestions) { suggestion ->
@@ -328,6 +427,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		) {
 			GText("Ln $line, Col $column", color = GodotColors.textDim, size = 11)
 			GText("GDScript", color = GodotColors.textDisabled, size = 11)
+			GText("${value.text.count { it == '\n' } + 1} linhas", color = GodotColors.textDisabled, size = 11)
 			Spacer(Modifier.weight(1f))
 			if (issues.isEmpty()) {
 				GText("Sem erros", color = GodotColors.success, size = 11)
@@ -370,7 +470,109 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 			onClose()
 		}
 	}
+}
 
+@Composable
+private fun EditorCodeArea(
+	value: TextFieldValue,
+	onValueChange: (TextFieldValue) -> Unit,
+	onLayout: (TextLayoutResult) -> Unit,
+	textLayout: TextLayoutResult?,
+	modifier: Modifier = Modifier,
+) {
+	val density = LocalDensity.current
+	val vScroll = rememberScrollState()
+	val measurer = rememberTextMeasurer()
+	val codeStyle = remember {
+		TextStyle(
+			color = GdColors.text,
+			fontSize = 13.sp,
+			fontFamily = FontFamily.Monospace,
+			lineHeight = 19.sp,
+		)
+	}
+	val numberStyle = remember {
+		TextStyle(color = GodotColors.textDisabled, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+	}
+	val contentHeight = textLayout?.size?.height ?: 0
+	val contentHeightDp = if (contentHeight > 0) with(density) { contentHeight.toDp() } + 16.dp else 0.dp
+	val fieldHeight = contentHeightDp.coerceAtLeast(320.dp)
+	val gutterWidth = 46.dp
+
+	LaunchedEffect(value.selection.start, value.selection.end, textLayout, vScroll.viewportSize) {
+		val layout = textLayout ?: return@LaunchedEffect
+		val viewport = vScroll.viewportSize
+		if (viewport <= 0) return@LaunchedEffect
+		val offset = value.selection.end.coerceIn(0, value.text.length)
+		val lineIndex = layout.getLineForOffset(offset)
+		val topPad = with(density) { 8.dp.toPx() }
+		val lineTop = layout.getLineTop(lineIndex) + topPad
+		val lineBottom = layout.getLineBottom(lineIndex) + topPad
+		val current = vScroll.value.toFloat()
+		val target = when {
+			lineTop < current + 8f -> lineTop - 24f
+			lineBottom > current + viewport - 8f -> lineBottom - viewport + 48f
+			else -> null
+		}
+		if (target != null) {
+			vScroll.animateScrollTo(target.toInt().coerceAtLeast(0))
+		}
+	}
+
+	Row(modifier.verticalScroll(vScroll).background(Color(0xFF1B1B1B))) {
+		Canvas(Modifier.width(gutterWidth).height(fieldHeight)) {
+			val layout = textLayout ?: return@Canvas
+			val layoutText = layout.layoutInput.text.text
+			val topPad = 8.dp.toPx()
+			for (i in 0 until layout.lineCount) {
+				val start = layout.getLineStart(i)
+				val isLogicalStart = i == 0 || (start > 0 && layoutText.getOrNull(start - 1) == '\n')
+				if (!isLogicalStart) continue
+				val lineNumber = layoutText.substring(0, start.coerceIn(0, layoutText.length)).count { it == '\n' } + 1
+				val measured = measurer.measure(AnnotatedString(lineNumber.toString()), numberStyle)
+				val lineTop = layout.getLineTop(i)
+				val lineBottom = layout.getLineBottom(i)
+				val y = lineTop + topPad + (lineBottom - lineTop - measured.size.height) / 2f
+				val x = size.width - measured.size.width - 8.dp.toPx()
+				drawText(measured, topLeft = Offset(x.coerceAtLeast(2.dp.toPx()), y))
+			}
+		}
+		BasicTextField(
+			value = value,
+			onValueChange = onValueChange,
+			modifier = Modifier.weight(1f).height(fieldHeight).padding(horizontal = 10.dp, vertical = 8.dp),
+			textStyle = codeStyle,
+			cursorBrush = SolidColor(GodotColors.accentBright),
+			visualTransformation = remember { GdHighlightTransformation() },
+			onTextLayout = onLayout,
+			keyboardOptions = KeyboardOptions(
+				autoCorrectEnabled = false,
+				capitalization = KeyboardCapitalization.None,
+				keyboardType = KeyboardType.Text,
+				imeAction = ImeAction.Default,
+			),
+		)
+	}
+}
+
+@Composable
+private fun CodeToolsBar(onTab: () -> Unit, onInsert: (String) -> Unit, onComplete: () -> Unit) {
+	Column {
+		GDivider()
+		Row(
+			Modifier.fillMaxWidth().height(42.dp).background(GodotColors.surfaceLow)
+				.horizontalScroll(rememberScrollState())
+				.padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			GButton("Tab", icon = null, height = 32, selected = true, onClick = onTab)
+			listOf("{", "}", "(", ")", "[", "]", ":", "=", "\"", "_").forEach { symbol ->
+				GChip(symbol, selected = false, onClick = { onInsert(symbol) })
+			}
+			GIconButton("Search", "Autocompletar", size = 32, iconSize = 16, onClick = onComplete)
+		}
+	}
 }
 
 @Composable
@@ -389,7 +591,7 @@ fun ScriptsPanel(state: EditorState, bridge: MobileBridge?, onOpen: (File) -> Un
 			horizontalArrangement = Arrangement.spacedBy(8.dp),
 		) {
 			GodotIcon("Script", Modifier.size(18.dp))
-			GText("Scripts", Modifier.weight(1f), size = 14, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+			GText("Scripts", Modifier.weight(1f), size = 14, weight = FontWeight.SemiBold)
 			GIconButton("Reload", "Atualizar", size = 32, iconSize = 15, onClick = {
 				bridge?.send("rescan")
 				bridge?.requestScripts()
@@ -429,4 +631,3 @@ fun ScriptsPanel(state: EditorState, bridge: MobileBridge?, onOpen: (File) -> Un
 		}
 	}
 }
-

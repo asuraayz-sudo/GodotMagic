@@ -119,6 +119,21 @@ fun EngineMenuDialog(
 	}
 }
 
+private fun dockSubtitle(kind: String): String = when (kind) {
+	"scene" -> "Árvore de nós da cena"
+	"inspector" -> "Propriedades do nó selecionado"
+	"files" -> "Arquivos e pastas do projeto"
+	"history" -> "Histórico de ações (desfazer/refazer)"
+	"groups" -> "Grupos do nó"
+	"signals" -> "Sinais e conexões do nó"
+	"import" -> "Configurações de importação"
+	"output" -> "Mensagens e erros da engine"
+	"debugger" -> "Erros de script do projeto"
+	"audio" -> "Buses de áudio"
+	"animation" -> "Animação (versão simplificada)"
+	else -> "Painel do editor"
+}
+
 @Composable
 fun DocksPanel(bridge: MobileBridge?, onOpen: (DockItem) -> Unit) {
 	val docks = bridge?.docks.orEmpty()
@@ -126,7 +141,7 @@ fun DocksPanel(bridge: MobileBridge?, onOpen: (DockItem) -> Unit) {
 		Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
 			Column(Modifier.weight(1f)) {
 				GText("Painéis da Godot", size = 14, weight = FontWeight.SemiBold)
-				GText("Abra qualquer dock original do editor.", color = GodotColors.textDim, size = 11)
+				GText("Telas nativas em Compose, sem abrir janelas da engine.", color = GodotColors.textDim, size = 11)
 			}
 			GIconButton("Reload", "Atualizar painéis", onClick = { bridge?.send("docks") })
 		}
@@ -139,12 +154,15 @@ fun DocksPanel(bridge: MobileBridge?, onOpen: (DockItem) -> Unit) {
 			LazyColumn(Modifier.fillMaxWidth()) {
 				items(docks, key = { it.id }) { dock ->
 					Row(
-						Modifier.fillMaxWidth().gClickable { onOpen(dock) }.padding(horizontal = 12.dp, vertical = 12.dp),
+						Modifier.fillMaxWidth().gClickable { onOpen(dock) }.padding(horizontal = 12.dp, vertical = 10.dp),
 						verticalAlignment = Alignment.CenterVertically,
 						horizontalArrangement = Arrangement.spacedBy(12.dp),
 					) {
 						GodotIcon(dock.icon.ifEmpty { "EditorDock" }, Modifier.size(18.dp))
-						GText(dock.title.ifEmpty { "Painel" }, Modifier.weight(1f), size = 13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						Column(Modifier.weight(1f)) {
+							GText(dock.title.ifEmpty { "Painel" }, size = 13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							GText(dockSubtitle(dock.kind), color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
 						GodotIcon("ArrowRight", Modifier.size(14.dp), 0.7f)
 					}
 				}

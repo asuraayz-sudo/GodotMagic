@@ -55,6 +55,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	var mainMenu by remember { mutableStateOf(false) }
 	var moreMenu by remember { mutableStateOf(false) }
 	var openedMain by remember { mutableStateOf(false) }
+	var openDock by remember { mutableStateOf<DockItem?>(null) }
 
 	LaunchedEffect(bridge) {
 		bridge?.resetIcons()
@@ -74,7 +75,11 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 		if (state.panel.isNotEmpty()) tab = EditorTab.VIEW
 	}
 	LaunchedEffect(tab) {
-		if (tab == EditorTab.DOCKS) bridge?.send("docks")
+		if (tab == EditorTab.DOCKS) {
+			bridge?.send("docks")
+		} else {
+			openDock = null
+		}
 	}
 	LaunchedEffect(bridge?.docks) {
 		bridge?.let { it.requestIcons(it.docks.map { dock -> dock.icon }) }
@@ -140,13 +145,25 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 					}
 					if (!wide && tab != EditorTab.VIEW) {
 						Box(Modifier.fillMaxSize().background(GodotColors.background)) {
-							PanelContent(tab, state, bridge, onTab = { tab = it }, onScript = { scriptFile = it })
+							PanelContent(
+								tab, state, bridge,
+								dock = openDock,
+								onOpenDock = { openDock = it },
+								onTab = { tab = it },
+								onScript = { scriptFile = it },
+							)
 						}
 					}
 				}
 				if (wide && tab != EditorTab.VIEW) {
 					Column(Modifier.width(370.dp).fillMaxHeight().background(GodotColors.base)) {
-						PanelContent(tab, state, bridge, onTab = { tab = it }, onScript = { scriptFile = it })
+						PanelContent(
+							tab, state, bridge,
+							dock = openDock,
+							onOpenDock = { openDock = it },
+							onTab = { tab = it },
+							onScript = { scriptFile = it },
+						)
 					}
 				}
 			}
@@ -206,6 +223,8 @@ private fun PanelContent(
 	tab: EditorTab,
 	state: EditorState,
 	bridge: MobileBridge?,
+	dock: DockItem?,
+	onOpenDock: (DockItem?) -> Unit,
 	onTab: (EditorTab) -> Unit,
 	onScript: (File) -> Unit,
 ) {
@@ -214,9 +233,21 @@ private fun PanelContent(
 		EditorTab.INSPECTOR -> InspectorPanel(state, bridge)
 		EditorTab.FILES -> FilesPanel(state, bridge, onSceneOpened = { onTab(EditorTab.VIEW) }, onScript = onScript)
 		EditorTab.SCRIPT -> ScriptsPanel(state, bridge, onOpen = onScript)
-		EditorTab.DOCKS -> DocksPanel(bridge) { dock ->
-			bridge?.send("panel", dock.id)
-			onTab(EditorTab.VIEW)
+		EditorTab.DOCKS -> {
+			val current = dock
+			if (current != null) {
+				DockScreen(
+					dock = current,
+					state = state,
+					bridge = bridge,
+					onClose = { onOpenDock(null) },
+					onInspect = { onOpenDock(null); onTab(EditorTab.INSPECTOR) },
+					onSceneOpened = { onOpenDock(null); onTab(EditorTab.VIEW) },
+					onScript = onScript,
+				)
+			} else {
+				DocksPanel(bridge, onOpen = onOpenDock)
+			}
 		}
 		EditorTab.VIEW -> Unit
 	}

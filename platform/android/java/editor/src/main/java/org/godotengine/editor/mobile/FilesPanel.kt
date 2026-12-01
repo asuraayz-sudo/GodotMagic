@@ -129,7 +129,7 @@ fun FilesPanel(state: EditorState, bridge: MobileBridge?, onSceneOpened: () -> U
 	val menuTarget = newTarget
 	if (menuTarget == "menu") {
 		NewFileDialog(
-			onScene = { type -> newTarget = type },
+			onScene = { type -> newTarget = "scene:$type" },
 			onScript = { newTarget = "script" },
 			onFolder = { newTarget = "folder" },
 			onDismiss = { newTarget = null },
@@ -147,6 +147,7 @@ fun FilesPanel(state: EditorState, bridge: MobileBridge?, onSceneOpened: () -> U
 				bridge?.send("new_scene", nodeType, mapOf("path" to resOf(clean)))
 				bridge?.requestFiles(current)
 				newTarget = null
+				onSceneOpened()
 			},
 		)
 	}

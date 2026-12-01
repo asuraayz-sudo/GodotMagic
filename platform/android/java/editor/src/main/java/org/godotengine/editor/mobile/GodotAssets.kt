@@ -14,6 +14,7 @@ object GodotAssets {
 		"ScriptRemove", "SceneUniqueName", "EditorFileDialog", "AnimationPlayer", "AudioStreamPlayer",
 		"WorldEnvironment", "Camera3D", "Camera2D", "GuiTreeArrowDown", "GuiTreeArrowRight",
 		"GuiChecked", "GuiUnchecked", "Info", "Warning", "Error", "Debug", "ProjectList", "History",
+		"Groups", "Signals", "Import", "Animation", "TileMapLayer", "Theme", "UndoRedo", "Redo",
 		"Edit", "New", "CopyNodePath", "Node2D", "Node3D", "EditorDock", "EditorPlugin",
 		"PackedScene", "Texture2D", "AudioStream", "FontFile", "ShaderMaterial", "Animation",
 		"TileMapLayer", "CheckButton", "CheckBox", "MenuButton", "OptionButton", "Label", "Button",
