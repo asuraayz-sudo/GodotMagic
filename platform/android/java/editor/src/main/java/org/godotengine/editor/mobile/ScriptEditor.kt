@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -229,6 +230,31 @@ private fun completionFallback(text: String, cursor: Int): List<String> {
 		.take(60)
 }
 
+private fun completionKindLabel(kind: Int): String = when (kind) {
+	0 -> "classe"
+	1 -> "função"
+	2 -> "sinal"
+	3 -> "variável"
+	4 -> "membro"
+	5 -> "enum"
+	6 -> "constante"
+	7 -> "nó"
+	8 -> "arquivo"
+	10 -> "palavra-chave"
+	else -> ""
+}
+
+private fun completionKindColor(kind: Int): Color = when (kind) {
+	0, 5 -> GdColors.engineType
+	1 -> GdColors.function
+	2 -> GdColors.control
+	3, 4 -> GdColors.member
+	6 -> GdColors.baseType
+	7, 8 -> GdColors.string
+	10 -> GdColors.keyword
+	else -> GdColors.text
+}
+
 @Composable
 fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: () -> Unit) {
 	val res = remember(file, project) { GodotAssets.resPath(project, file) }
@@ -236,8 +262,8 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	var original by remember(res) { mutableStateOf("") }
 	var loaded by remember(res) { mutableStateOf(false) }
 	var pendingSuggest by remember { mutableStateOf(false) }
-	var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-	var fallback by remember { mutableStateOf<List<String>>(emptyList()) }
+	var suggestions by remember { mutableStateOf<List<CompletionOption>>(emptyList()) }
+	var fallback by remember { mutableStateOf<List<CompletionOption>>(emptyList()) }
 	var showSuggest by remember { mutableStateOf(false) }
 	var showIssues by remember { mutableStateOf(false) }
 	var confirmClose by remember { mutableStateOf(false) }
@@ -252,7 +278,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 
 	fun requestCompletion() {
 		val cursor = value.selection.end.coerceIn(0, value.text.length)
-		fallback = completionFallback(value.text, cursor)
+		fallback = completionFallback(value.text, cursor).map { CompletionOption(it, it, 9, 1024) }
 		suggestions = emptyList()
 		pendingSuggest = true
 		if (bridge == null) {
@@ -268,7 +294,8 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		)
 	}
 
-	fun insertSuggestion(insert: String) {
+	fun insertSuggestion(option: CompletionOption) {
+		val insert = option.insert.ifEmpty { option.display }
 		val cursor = value.selection.end.coerceIn(0, value.text.length)
 		val before = value.text.substring(0, cursor)
 		val start = before.indexOfLast { !(it.isLetterOrDigit() || it == '_') } + 1
@@ -316,7 +343,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		// Autocomplete automático ao digitar palavras ou após um ponto.
 		if (cursor > 0) {
 			val typed = text[cursor - 1]
-			if (typed == '.' || (typed.isLetterOrDigit() || typed == '_') && wordAt(text, cursor).length >= 2) {
+			if (typed == '.' || (typed.isLetterOrDigit() || typed == '_') && wordAt(text, cursor).length >= 1) {
 				completionTrigger++
 			}
 		}
@@ -347,7 +374,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	val version = bridge?.completionVersion ?: 0
 	LaunchedEffect(version) {
 		if (pendingSuggest) {
-			val remote = bridge?.completion.orEmpty()
+			val remote = bridge?.completionOptions.orEmpty()
 			suggestions = if (remote.isNotEmpty()) remote else fallback
 			pendingSuggest = false
 			showSuggest = suggestions.isNotEmpty()
@@ -361,7 +388,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	val line = lineOf(value.text, cursor)
 	val column = columnOf(value.text, cursor)
 
-	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+	Column(Modifier.fillMaxSize().background(GodotColors.background).imePadding()) {
 		Row(
 			Modifier.fillMaxWidth().height(52.dp).background(GodotColors.base).padding(horizontal = 4.dp),
 			verticalAlignment = Alignment.CenterVertically,
@@ -402,21 +429,60 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 		)
 		if (showSuggest) {
 			GDivider()
-			Row(
-				Modifier.fillMaxWidth().heightIn(max = 120.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp, vertical = 4.dp),
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(4.dp),
-			) {
-				if (suggestions.isEmpty()) {
-					GText("Sem sugestões para \"${currentWord()}\"", color = GodotColors.textDim, size = 11, modifier = Modifier.weight(1f).padding(8.dp))
-				} else {
-					LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-						items(suggestions) { suggestion ->
-							GChip(suggestion, selected = false, onClick = { insertSuggestion(suggestion) })
+			val word = currentWord()
+			val filtered = if (word.isEmpty()) {
+				suggestions
+			} else {
+				suggestions.filter {
+					it.display.startsWith(word, ignoreCase = true) || it.insert.startsWith(word, ignoreCase = true)
+				}
+			}
+			Column(Modifier.fillMaxWidth().heightIn(max = 190.dp).background(GodotColors.surfaceLow)) {
+				Row(
+					Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					GodotIcon("Search", Modifier.size(13.dp), 0.8f)
+					GText(
+						if (filtered.isEmpty()) "Sem sugestões para \"$word\"" else "Autocomplete da Godot · ${filtered.size}",
+						Modifier.weight(1f),
+						color = GodotColors.textDim,
+						size = 10,
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+					)
+					GIconButton("Close", "Fechar sugestões", size = 28, iconSize = 13, onClick = { showSuggest = false })
+				}
+				GDivider()
+				if (filtered.isNotEmpty()) {
+					LazyColumn(Modifier.fillMaxWidth()) {
+						items(filtered) { option ->
+							Row(
+								Modifier.fillMaxWidth().gClickable { insertSuggestion(option) }
+									.padding(horizontal = 12.dp, vertical = 7.dp),
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(10.dp),
+							) {
+								GodotIcon("Script", Modifier.size(13.dp), 0.7f)
+								GText(
+									option.display,
+									Modifier.weight(1f),
+									color = completionKindColor(option.kind),
+									size = 12,
+									family = FontFamily.Monospace,
+									maxLines = 1,
+									overflow = TextOverflow.Ellipsis,
+								)
+								val label = completionKindLabel(option.kind)
+								if (label.isNotEmpty()) {
+									GText(label, color = GodotColors.textDisabled, size = 9)
+								}
+							}
+							GDivider()
 						}
 					}
 				}
-				GIconButton("Close", "Fechar sugestões", size = 30, iconSize = 14, onClick = { showSuggest = false })
 			}
 		}
 		GDivider()

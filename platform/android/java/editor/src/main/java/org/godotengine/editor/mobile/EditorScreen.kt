@@ -56,6 +56,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	var moreMenu by remember { mutableStateOf(false) }
 	var openedMain by remember { mutableStateOf(false) }
 	var openDock by remember { mutableStateOf<DockItem?>(null) }
+	var showSettings by remember { mutableStateOf(false) }
 
 	LaunchedEffect(bridge) {
 		bridge?.resetIcons()
@@ -96,6 +97,11 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 			bridge = bridge,
 			onClose = { scriptFile = null },
 		)
+		return
+	}
+
+	if (showSettings) {
+		ProjectSettingsScreen(bridge) { showSettings = false }
 		return
 	}
 
@@ -197,6 +203,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 		MoreMenuDialog(
 			onDismiss = { moreMenu = false },
 			onDocks = { moreMenu = false; tab = EditorTab.DOCKS },
+			onSettings = { moreMenu = false; showSettings = true },
 			onRescan = { moreMenu = false; bridge?.send("rescan") },
 			onMainMenu = { moreMenu = false; mainMenu = true },
 			onLeave = { moreMenu = false; leaving = true },
@@ -209,8 +216,15 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 			menu = menu,
 			onOpenSubmenu = { id -> activeBridge.send("menu", id) },
 			onActivate = { id, index ->
-				activeBridge.send("menu_activate", id, mapOf("index" to index.toString()))
-				activeBridge.clearMenu()
+				val item = menu.items.firstOrNull { it.index == index }
+				val text = item?.text.orEmpty()
+				if (id == "main/project" && (text.contains("Settings", ignoreCase = true) || text.contains("Configura", ignoreCase = true))) {
+					activeBridge.clearMenu()
+					showSettings = true
+				} else {
+					activeBridge.send("menu_activate", id, mapOf("index" to index.toString()))
+					activeBridge.clearMenu()
+				}
 			},
 			onBack = { id -> activeBridge.send("menu", id) },
 			onDismiss = { activeBridge.clearMenu() },
@@ -470,6 +484,7 @@ private fun TabButton(tab: EditorTab, selected: Boolean, compact: Boolean, onCli
 private fun MoreMenuDialog(
 	onDismiss: () -> Unit,
 	onDocks: () -> Unit,
+	onSettings: () -> Unit,
 	onRescan: () -> Unit,
 	onMainMenu: () -> Unit,
 	onLeave: () -> Unit,
@@ -477,6 +492,7 @@ private fun MoreMenuDialog(
 	GDialog("Mais", onDismiss) {
 		Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
 			MoreItem("EditorDock", "Painéis da Godot", onDocks)
+			MoreItem("Tools", "Configurações do projeto", onSettings)
 			MoreItem("Reload", "Atualizar arquivos", onRescan)
 			MoreItem("MenuButton", "Menu principal", onMainMenu)
 			GDivider(Modifier.padding(vertical = 4.dp))

@@ -84,6 +84,91 @@ data class ImportParam(val name: String, val value: String)
 
 data class ImportInfo(val path: String, val importer: String, val params: List<ImportParam>)
 
+data class CompletionOption(val display: String, val insert: String, val kind: Int, val location: Int)
+
+data class AnimationEntry(val name: String, val length: Double, val loop: Int, val tracks: Int)
+
+data class AnimationNodeInfo(
+	val id: String,
+	val name: String,
+	val path: String,
+	val kind: String,
+	val active: Boolean,
+	val current: String,
+	val animations: List<AnimationEntry>,
+)
+
+data class TileSourceInfo(val id: Int, val name: String, val texture: String, val tiles: Int)
+
+data class TileMapInfo(
+	val id: String,
+	val name: String,
+	val path: String,
+	val tileSet: String,
+	val usedCells: Int,
+	val sources: List<TileSourceInfo>,
+)
+
+data class ThemeColor(val name: String, val value: String)
+
+data class ThemeValue(val name: String, val value: String)
+
+data class ThemeTypeInfo(
+	val name: String,
+	val colors: List<ThemeColor>,
+	val constants: List<ThemeValue>,
+	val fontSizes: List<ThemeValue>,
+	val fonts: List<String>,
+	val styles: List<String>,
+	val icons: List<String>,
+)
+
+data class ThemeState(val source: String, val items: List<ThemeTypeInfo>)
+
+data class SpriteFrameInfo(val texture: String, val duration: Double)
+
+data class SpriteAnimationInfo(
+	val name: String,
+	val speed: Double,
+	val loop: Boolean,
+	val frameCount: Int,
+	val frames: List<SpriteFrameInfo>,
+)
+
+data class SpriteFramesInfo(
+	val id: String,
+	val name: String,
+	val path: String,
+	val animation: String,
+	val playing: Boolean,
+	val animations: List<SpriteAnimationInfo>,
+)
+
+data class ShaderParam(val name: String, val type: String, val value: String)
+
+data class ShaderInfo(
+	val id: String,
+	val name: String,
+	val path: String,
+	val shader: String,
+	val params: List<ShaderParam>,
+)
+
+data class SearchHit(val path: String, val line: Int, val column: Int, val text: String)
+
+data class SearchState(val query: String, val items: List<SearchHit>)
+
+data class DockGenericState(val id: String, val title: String, val items: List<ToolbarItem>)
+
+data class ProjectSetting(
+	val name: String,
+	val value: String,
+	val type: String,
+	val hint: String,
+	val kind: String,
+	val restart: Boolean,
+)
+
 data class NodeTypeInfo(val name: String, val parent: String)
 
 data class ScriptIssue(val line: Int, val column: Int, val message: String)
@@ -171,6 +256,36 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var importInfo by mutableStateOf<ImportInfo?>(null)
 		private set
 
+	var completionOptions by mutableStateOf<List<CompletionOption>>(emptyList())
+		private set
+
+	var callHint by mutableStateOf("")
+		private set
+
+	var animationNodes by mutableStateOf<List<AnimationNodeInfo>>(emptyList())
+		private set
+
+	var tilemaps by mutableStateOf<List<TileMapInfo>>(emptyList())
+		private set
+
+	var themeState by mutableStateOf<ThemeState?>(null)
+		private set
+
+	var spriteFrames by mutableStateOf<List<SpriteFramesInfo>>(emptyList())
+		private set
+
+	var shaders by mutableStateOf<List<ShaderInfo>>(emptyList())
+		private set
+
+	var searchState by mutableStateOf<SearchState?>(null)
+		private set
+
+	var dockGeneric by mutableStateOf<DockGenericState?>(null)
+		private set
+
+	var projectSettings by mutableStateOf<List<ProjectSetting>>(emptyList())
+		private set
+
 	private val commands = ConcurrentLinkedQueue<String>()
 	private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -223,6 +338,36 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	fun clearImportInfo() {
 		importInfo = null
 	}
+
+	fun requestAnimation() = send("animation")
+
+	fun playAnimation(id: String, animation: String) = send("animation_play", animation, mapOf("path" to id))
+
+	fun stopAnimation(id: String) = send("animation_stop", "", mapOf("path" to id))
+
+	fun setAnimationActive(id: String, active: Boolean) = send("animation_active", active.toString(), mapOf("path" to id))
+
+	fun requestTilemap() = send("tilemap")
+
+	fun requestTheme() = send("theme")
+
+	fun requestSpriteFrames() = send("spriteframes")
+
+	fun playSpriteFrames(id: String, animation: String) = send("spriteframes_play", animation, mapOf("path" to id))
+
+	fun stopSpriteFrames(id: String) = send("spriteframes_stop", "", mapOf("path" to id))
+
+	fun requestShader() = send("shader")
+
+	fun setShaderParam(id: String, name: String, text: String) = send("shader_param", id, mapOf("path" to name, "text" to text))
+
+	fun requestSearch(query: String) = send("search", query)
+
+	fun requestDockGeneric(id: String) = send("dock_generic", id)
+
+	fun requestProjectSettings() = send("project_settings")
+
+	fun setProjectSetting(name: String, value: String) = send("project_setting_set", value, mapOf("name" to name))
 
 	fun readFile(path: String) = send("read_file", path)
 
@@ -326,6 +471,20 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 			}
 			"complete" -> {
 				completion = json.optJSONArray("items").strings()
+				val parsedOptions = json.optJSONArray("options").mapObjects { item ->
+					CompletionOption(
+						display = item.optString("display"),
+						insert = item.optString("insert"),
+						kind = item.optInt("kind"),
+						location = item.optInt("location"),
+					)
+				}
+				completionOptions = if (parsedOptions.isNotEmpty()) {
+					parsedOptions
+				} else {
+					completion.map { CompletionOption(it, it, 9, 1024) }
+				}
+				callHint = json.optString("call_hint")
 				completionVersion++
 			}
 			"history" -> {
@@ -383,6 +542,144 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 						ImportParam(item.optString("name"), item.optString("value"))
 					},
 				)
+			}
+			"animation" -> {
+				animationNodes = json.optJSONArray("items").mapObjects { item ->
+					AnimationNodeInfo(
+						id = item.optString("id"),
+						name = item.optString("name"),
+						path = item.optString("path"),
+						kind = item.optString("kind", "player"),
+						active = item.optBoolean("active"),
+						current = item.optString("current"),
+						animations = item.optJSONArray("animations").mapObjects { anim ->
+							AnimationEntry(
+								name = anim.optString("name"),
+								length = anim.optDouble("length"),
+								loop = anim.optInt("loop"),
+								tracks = anim.optInt("tracks"),
+							)
+						},
+					)
+				}
+			}
+			"tilemap" -> {
+				tilemaps = json.optJSONArray("items").mapObjects { item ->
+					TileMapInfo(
+						id = item.optString("id"),
+						name = item.optString("name"),
+						path = item.optString("path"),
+						tileSet = item.optString("tile_set"),
+						usedCells = item.optInt("used_cells"),
+						sources = item.optJSONArray("sources").mapObjects { source ->
+							TileSourceInfo(
+								id = source.optInt("id"),
+								name = source.optString("name"),
+								texture = source.optString("texture"),
+								tiles = source.optInt("tiles"),
+							)
+						},
+					)
+				}
+			}
+			"theme" -> {
+				themeState = ThemeState(
+					source = json.optString("source", "editor"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						ThemeTypeInfo(
+							name = item.optString("name"),
+							colors = item.optJSONArray("colors").mapObjects { color ->
+								ThemeColor(color.optString("name"), color.optString("value"))
+							},
+							constants = item.optJSONArray("constants").mapObjects { value ->
+								ThemeValue(value.optString("name"), value.optString("value"))
+							},
+							fontSizes = item.optJSONArray("font_sizes").mapObjects { value ->
+								ThemeValue(value.optString("name"), value.optString("value"))
+							},
+							fonts = item.optJSONArray("fonts").strings(),
+							styles = item.optJSONArray("styles").strings(),
+							icons = item.optJSONArray("icons").strings(),
+						)
+					},
+				)
+			}
+			"spriteframes" -> {
+				spriteFrames = json.optJSONArray("items").mapObjects { item ->
+					SpriteFramesInfo(
+						id = item.optString("id"),
+						name = item.optString("name"),
+						path = item.optString("path"),
+						animation = item.optString("animation"),
+						playing = item.optBoolean("playing"),
+						animations = item.optJSONArray("animations").mapObjects { anim ->
+							SpriteAnimationInfo(
+								name = anim.optString("name"),
+								speed = anim.optDouble("speed"),
+								loop = anim.optBoolean("loop"),
+								frameCount = anim.optInt("frame_count"),
+								frames = anim.optJSONArray("frames").mapObjects { frame ->
+									SpriteFrameInfo(frame.optString("texture"), frame.optDouble("duration"))
+								},
+							)
+						},
+					)
+				}
+			}
+			"shader" -> {
+				shaders = json.optJSONArray("items").mapObjects { item ->
+					ShaderInfo(
+						id = item.optString("id"),
+						name = item.optString("name"),
+						path = item.optString("path"),
+						shader = item.optString("shader"),
+						params = item.optJSONArray("params").mapObjects { param ->
+							ShaderParam(param.optString("name"), param.optString("type"), param.optString("value"))
+						},
+					)
+				}
+			}
+			"search" -> {
+				searchState = SearchState(
+					query = json.optString("query"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						SearchHit(
+							path = item.optString("path"),
+							line = item.optInt("line"),
+							column = item.optInt("column"),
+							text = item.optString("text"),
+						)
+					},
+				)
+			}
+			"dock_generic" -> {
+				dockGeneric = DockGenericState(
+					id = json.optString("id"),
+					title = json.optString("title"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						ToolbarItem(
+							id = item.optString("id"),
+							label = item.optString("label"),
+							text = item.optString("text"),
+							icon = item.optString("icon"),
+							pressed = item.optBoolean("pressed"),
+							disabled = item.optBoolean("disabled"),
+							menu = item.optBoolean("menu"),
+						)
+					},
+				)
+			}
+			"project_settings" -> {
+				projectSettings = json.optJSONArray("items").mapObjects { item ->
+					ProjectSetting(
+						name = item.optString("name"),
+						value = item.optString("value"),
+						type = item.optString("type"),
+						hint = item.optString("hint"),
+						kind = item.optString("kind", "text"),
+						restart = item.optBoolean("restart"),
+					)
+				}
 			}
 		}
 	}

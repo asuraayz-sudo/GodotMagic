@@ -32,6 +32,12 @@
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/2d/animated_sprite_2d.h"
+#include "scene/2d/tile_map_layer.h"
+#include "scene/3d/sprite_3d.h"
+#include "scene/3d/visual_instance_3d.h"
+#include "scene/animation/animation_player.h"
+#include "scene/animation/animation_tree.h"
 #include "scene/gui/button.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/menu_button.h"
@@ -41,7 +47,12 @@
 #include "scene/gui/popup_menu.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/2d/tile_set.h"
+#include "scene/resources/animation.h"
+#include "scene/resources/material.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/shader.h"
+#include "scene/resources/sprite_frames.h"
 #include "scene/resources/texture.h"
 #include "scene/resources/theme.h"
 #include "servers/audio/audio_server.h"
@@ -143,6 +154,48 @@ static void _collect_files(EditorFileSystemDirectory *p_dir, const String &p_hin
 	}
 }
 
+static void _collect_class_nodes(Node *p_node, const String &p_class, Vector<Node *> &r_nodes) {
+	if (!p_node || r_nodes.size() >= 2000) {
+		return;
+	}
+	if (p_node->is_class(p_class)) {
+		r_nodes.push_back(p_node);
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_class_nodes(p_node->get_child(i), p_class, r_nodes);
+	}
+}
+
+static void _collect_all_nodes(Node *p_node, Vector<Node *> &r_nodes) {
+	if (!p_node || r_nodes.size() >= 2000) {
+		return;
+	}
+	r_nodes.push_back(p_node);
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_all_nodes(p_node->get_child(i), r_nodes);
+	}
+}
+
+static String _variant_text(const Variant &p_value) {
+	String text;
+	VariantWriter::write_to_string(p_value, text);
+	return text;
+}
+
+static bool _is_text_path(const String &p_path) {
+	static const char *extensions[] = {
+		"gd", "gdshader", "shader", "shaderinc", "tscn", "tres", "cfg", "godot",
+		"txt", "md", "json", "csv", "xml", "html", "css", "yml", "yaml", "ini",
+	};
+	const String ext = p_path.get_extension().to_lower();
+	for (const char *extension : extensions) {
+		if (ext == extension) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Classifica o dock para a interface Compose escolher a tela certa.
 static String _dock_kind(const String &p_class) {
 	if (p_class.contains("FileSystem")) {
@@ -178,8 +231,17 @@ static String _dock_kind(const String &p_class) {
 	if (p_class.contains("Animation")) {
 		return "animation";
 	}
-	if (p_class.contains("TileMap") || p_class.contains("TileSet")) {
+	if (p_class.contains("TileSet")) {
+		return "tileset";
+	}
+	if (p_class.contains("TileMap")) {
 		return "tilemap";
+	}
+	if (p_class.contains("MeshLibrary")) {
+		return "mesh_library";
+	}
+	if (p_class.contains("ResourcePreloader")) {
+		return "preloader";
 	}
 	if (p_class.contains("Theme")) {
 		return "theme";
@@ -800,6 +862,447 @@ void EditorMobileBridge::_send_import_info(const String &p_path) {
 	_emit_event(event);
 }
 
+void EditorMobileBridge::_collect_dock_buttons(Node *p_node, Array &r_items) {
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		Control *control = Object::cast_to<Control>(p_node->get_child(i));
+		if (!control || !control->is_visible_in_tree()) {
+			continue;
+		}
+		Button *button = Object::cast_to<Button>(control);
+		if (!button) {
+			_collect_dock_buttons(control, r_items);
+			continue;
+		}
+		if (r_items.size() >= 200) {
+			return;
+		}
+		String label = button->get_tooltip_text().get_slice("\n", 0);
+		if (label.is_empty()) {
+			label = button->get_text();
+		}
+		if (label.is_empty()) {
+			label = button->get_accessibility_name();
+		}
+		if (label.is_empty()) {
+			continue;
+		}
+		Dictionary item;
+		item["id"] = _id_of(button);
+		item["label"] = label;
+		item["text"] = button->get_text();
+		item["icon"] = _icon_key(button->get_button_icon());
+		item["pressed"] = button->is_toggle_mode() && button->is_pressed();
+		item["disabled"] = button->is_disabled();
+		item["menu"] = Object::cast_to<MenuButton>(button) != nullptr || Object::cast_to<OptionButton>(button) != nullptr;
+		r_items.push_back(item);
+	}
+}
+
+void EditorMobileBridge::_send_dock_generic(const String &p_id) {
+	EditorDock *dock = Object::cast_to<EditorDock>(_object_from(p_id));
+	Array buttons;
+	if (dock) {
+		_collect_dock_buttons(dock, buttons);
+	}
+	Dictionary event;
+	event["type"] = "dock_generic";
+	event["id"] = p_id;
+	event["title"] = dock ? (dock->get_display_title().is_empty() ? String(dock->get_name()) : dock->get_display_title()) : String();
+	event["items"] = buttons;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_animation() {
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Array items;
+	Vector<Node *> nodes;
+	if (root) {
+		_collect_class_nodes(root, "AnimationPlayer", nodes);
+		_collect_class_nodes(root, "AnimationTree", nodes);
+	}
+	for (Node *node : nodes) {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(node);
+		if (!mixer) {
+			continue;
+		}
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(node);
+		Dictionary item;
+		item["id"] = _id_of(node);
+		item["name"] = String(node->get_name());
+		item["path"] = root ? String(root->get_path_to(node)) : String(node->get_path());
+		item["kind"] = player ? "player" : "tree";
+		item["active"] = mixer->is_active();
+		item["current"] = player ? String(player->get_current_animation()) : String();
+		Array animations;
+		LocalVector<StringName> names;
+		mixer->get_animation_list(&names);
+		for (const StringName &name : names) {
+			const Ref<Animation> &anim = mixer->get_animation(name);
+			Dictionary entry;
+			entry["name"] = String(name);
+			entry["length"] = anim.is_valid() ? anim->get_length() : 0.0;
+			entry["loop"] = anim.is_valid() ? int(anim->get_loop_mode()) : 0;
+			entry["tracks"] = anim.is_valid() ? anim->get_track_count() : 0;
+			animations.push_back(entry);
+		}
+		item["animations"] = animations;
+		items.push_back(item);
+	}
+	Dictionary event;
+	event["type"] = "animation";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_tilemap() {
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Array items;
+	Vector<Node *> nodes;
+	if (root) {
+		_collect_class_nodes(root, "TileMapLayer", nodes);
+	}
+	for (Node *node : nodes) {
+		TileMapLayer *layer = Object::cast_to<TileMapLayer>(node);
+		if (!layer) {
+			continue;
+		}
+		Ref<TileSet> tile_set = layer->get_tile_set();
+		Dictionary item;
+		item["id"] = _id_of(node);
+		item["name"] = String(node->get_name());
+		item["path"] = root ? String(root->get_path_to(node)) : String(node->get_path());
+		item["tile_set"] = tile_set.is_valid() ? tile_set->get_path() : String();
+		item["used_cells"] = layer->get_used_cells().size();
+		Array sources;
+		if (tile_set.is_valid()) {
+			for (int i = 0; i < tile_set->get_source_count(); i++) {
+				const int source_id = tile_set->get_source_id(i);
+				Ref<TileSetSource> source = tile_set->get_source(source_id);
+				TileSetAtlasSource *atlas = Object::cast_to<TileSetAtlasSource>(source.ptr());
+				Dictionary entry;
+				entry["id"] = source_id;
+				entry["texture"] = atlas && atlas->get_texture().is_valid() ? atlas->get_texture()->get_path() : String();
+				entry["tiles"] = atlas ? atlas->get_tiles_count() : 0;
+				entry["name"] = atlas && atlas->get_texture().is_valid() && !atlas->get_texture()->get_path().is_empty() ? String(atlas->get_texture()->get_path().get_file()) : vformat("Fonte %d", source_id);
+				sources.push_back(entry);
+			}
+		}
+		item["sources"] = sources;
+		items.push_back(item);
+	}
+	Dictionary event;
+	event["type"] = "tilemap";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_theme() {
+	Ref<Theme> theme;
+	String source = "editor";
+	Node *selected = _selected_node();
+	Control *control = Object::cast_to<Control>(selected);
+	if (control && control->get_theme().is_valid()) {
+		theme = control->get_theme();
+		source = "node";
+	}
+	if (theme.is_null()) {
+		theme = EditorNode::get_singleton()->get_editor_theme();
+	}
+	Array types;
+	if (theme.is_valid()) {
+		List<StringName> type_list;
+		theme->get_type_list(&type_list);
+		for (const StringName &type : type_list) {
+			if (types.size() >= 80) {
+				break;
+			}
+			Dictionary entry;
+			entry["name"] = String(type);
+			Array colors;
+			List<StringName> names;
+			theme->get_color_list(type, &names);
+			for (const StringName &name : names) {
+				Dictionary color;
+				color["name"] = String(name);
+				color["value"] = "#" + theme->get_color(name, type).to_html();
+				colors.push_back(color);
+			}
+			entry["colors"] = colors;
+			Array constants;
+			names.clear();
+			theme->get_constant_list(type, &names);
+			for (const StringName &name : names) {
+				Dictionary constant;
+				constant["name"] = String(name);
+				constant["value"] = itos(theme->get_constant(name, type));
+				constants.push_back(constant);
+			}
+			entry["constants"] = constants;
+			Array font_sizes;
+			names.clear();
+			theme->get_font_size_list(type, &names);
+			for (const StringName &name : names) {
+				Dictionary font_size;
+				font_size["name"] = String(name);
+				font_size["value"] = itos(theme->get_font_size(name, type));
+				font_sizes.push_back(font_size);
+			}
+			entry["font_sizes"] = font_sizes;
+			Array fonts;
+			names.clear();
+			theme->get_font_list(type, &names);
+			for (const StringName &name : names) {
+				fonts.push_back(String(name));
+			}
+			entry["fonts"] = fonts;
+			Array styles;
+			names.clear();
+			theme->get_stylebox_list(type, &names);
+			for (const StringName &name : names) {
+				styles.push_back(String(name));
+			}
+			entry["styles"] = styles;
+			Array icons;
+			names.clear();
+			theme->get_icon_list(type, &names);
+			for (const StringName &name : names) {
+				icons.push_back(String(name));
+			}
+			entry["icons"] = icons;
+			types.push_back(entry);
+		}
+	}
+	Dictionary event;
+	event["type"] = "theme";
+	event["source"] = source;
+	event["items"] = types;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_spriteframes() {
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Array items;
+	Vector<Node *> nodes;
+	if (root) {
+		_collect_class_nodes(root, "AnimatedSprite2D", nodes);
+		_collect_class_nodes(root, "AnimatedSprite3D", nodes);
+	}
+	for (Node *node : nodes) {
+		Ref<SpriteFrames> frames;
+		String animation;
+		bool playing = false;
+		AnimatedSprite2D *sprite2d = Object::cast_to<AnimatedSprite2D>(node);
+		AnimatedSprite3D *sprite3d = Object::cast_to<AnimatedSprite3D>(node);
+		if (sprite2d) {
+			frames = sprite2d->get_sprite_frames();
+			animation = String(sprite2d->get_animation());
+			playing = sprite2d->is_playing();
+		} else if (sprite3d) {
+			frames = sprite3d->get_sprite_frames();
+			animation = String(sprite3d->get_animation());
+			playing = sprite3d->is_playing();
+		} else {
+			continue;
+		}
+		Dictionary item;
+		item["id"] = _id_of(node);
+		item["name"] = String(node->get_name());
+		item["path"] = root ? String(root->get_path_to(node)) : String(node->get_path());
+		item["animation"] = animation;
+		item["playing"] = playing;
+		Array animations;
+		if (frames.is_valid()) {
+			for (const String &name : frames->get_animation_names()) {
+				Dictionary entry;
+				entry["name"] = name;
+				entry["speed"] = frames->get_animation_speed(name);
+				entry["loop"] = frames->get_animation_loop(name);
+				Array frame_items;
+				const int count = frames->get_frame_count(name);
+				for (int i = 0; i < count && i < 200; i++) {
+					Ref<Texture2D> texture = frames->get_frame_texture(name, i);
+					Dictionary frame;
+					frame["texture"] = texture.is_valid() ? texture->get_path() : String();
+					frame["duration"] = frames->get_frame_duration(name, i);
+					frame_items.push_back(frame);
+				}
+				entry["frames"] = frame_items;
+				entry["frame_count"] = count;
+				animations.push_back(entry);
+			}
+		}
+		item["animations"] = animations;
+		items.push_back(item);
+	}
+	Dictionary event;
+	event["type"] = "spriteframes";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_shader() {
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Array items;
+	Vector<Node *> nodes;
+	if (root) {
+		_collect_all_nodes(root, nodes);
+	}
+	for (Node *node : nodes) {
+		Ref<Material> material;
+		CanvasItem *canvas = Object::cast_to<CanvasItem>(node);
+		GeometryInstance3D *geometry = Object::cast_to<GeometryInstance3D>(node);
+		if (canvas) {
+			material = canvas->get_material();
+		}
+		if (material.is_null() && geometry) {
+			material = geometry->get_material_override();
+		}
+		ShaderMaterial *shader_material = Object::cast_to<ShaderMaterial>(material.ptr());
+		if (!shader_material) {
+			continue;
+		}
+		Ref<Shader> shader = shader_material->get_shader();
+		Dictionary item;
+		item["id"] = _id_of(node);
+		item["name"] = String(node->get_name());
+		item["path"] = root ? String(root->get_path_to(node)) : String(node->get_path());
+		item["shader"] = shader.is_valid() ? shader->get_path() : String();
+		Array params;
+		if (shader.is_valid()) {
+			List<PropertyInfo> uniforms;
+			shader->get_shader_uniform_list(&uniforms);
+			for (const PropertyInfo &uniform : uniforms) {
+				Dictionary param;
+				param["name"] = String(uniform.name);
+				param["type"] = Variant::get_type_name(uniform.type);
+				param["value"] = _variant_text(shader_material->get_shader_parameter(uniform.name));
+				params.push_back(param);
+			}
+		}
+		item["params"] = params;
+		items.push_back(item);
+		if (items.size() >= 100) {
+			break;
+		}
+	}
+	Dictionary event;
+	event["type"] = "shader";
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_search(const String &p_query) {
+	Array items;
+	const String query = p_query.strip_edges();
+	if (!query.is_empty()) {
+		Vector<String> pending;
+		pending.push_back("res://");
+		int found = 0;
+		while (!pending.is_empty() && found < 200) {
+			const String dir = pending[pending.size() - 1];
+			pending.remove_at(pending.size() - 1);
+			Ref<DirAccess> access = DirAccess::open(dir);
+			if (access.is_null()) {
+				continue;
+			}
+			access->list_dir_begin();
+			String entry = access->get_next();
+			while (!entry.is_empty() && found < 200) {
+				if (entry.begins_with(".")) {
+					entry = access->get_next();
+					continue;
+				}
+				const String full = dir.path_join(entry);
+				if (access->current_is_dir()) {
+					if (entry != ".godot" && entry != "node_modules" && entry != "android") {
+						pending.push_back(full);
+					}
+				} else if (_is_text_path(full)) {
+					const String text = FileAccess::get_file_as_string(full);
+					int line = 1;
+					int start = 0;
+					while (start <= text.length() && found < 200) {
+						const int newline = text.find("\n", start);
+						const String line_text = newline < 0 ? text.substr(start) : text.substr(start, newline - start);
+						const int column = line_text.findn(query);
+						if (column >= 0) {
+							Dictionary item;
+							item["path"] = full;
+							item["line"] = line;
+							item["column"] = column + 1;
+							item["text"] = line_text.strip_edges().left(220);
+							items.push_back(item);
+							found++;
+						}
+						if (newline < 0) {
+							break;
+						}
+						start = newline + 1;
+						line++;
+					}
+				}
+				entry = access->get_next();
+			}
+			access->list_dir_end();
+		}
+	}
+	Dictionary event;
+	event["type"] = "search";
+	event["query"] = query;
+	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_project_settings() {
+	Array items;
+	List<PropertyInfo> properties;
+	ProjectSettings::get_singleton()->get_property_list(&properties);
+	for (const PropertyInfo &info : properties) {
+		if (!(info.usage & PROPERTY_USAGE_EDITOR) || (info.usage & PROPERTY_USAGE_INTERNAL)) {
+			continue;
+		}
+		const String name = String(info.name);
+		if (name.is_empty()) {
+			continue;
+		}
+		const Variant value = ProjectSettings::get_singleton()->get_setting(name);
+		String text = _variant_text(value);
+		if (text.length() > 600) {
+			text = text.substr(0, 600);
+		}
+		Dictionary item;
+		item["name"] = name;
+		item["value"] = text;
+		item["type"] = Variant::get_type_name(info.type);
+		item["hint"] = info.hint_string;
+		item["restart"] = bool(info.usage & PROPERTY_USAGE_RESTART_IF_CHANGED);
+		String kind = "text";
+		switch (info.type) {
+			case Variant::BOOL:
+				kind = "bool";
+				break;
+			case Variant::INT:
+			case Variant::FLOAT:
+				kind = "number";
+				break;
+			case Variant::COLOR:
+				kind = "color";
+				break;
+			default:
+				break;
+		}
+		item["kind"] = kind;
+		items.push_back(item);
+		if (items.size() >= 2000) {
+			break;
+		}
+	}
+	Dictionary event;
+	event["type"] = "project_settings";
+	event["items"] = items;
+	_emit_event(event);
+}
+
 String EditorMobileBridge::_state_signature() {
 	EditorNode *editor = EditorNode::get_singleton();
 	EditorData &data = EditorNode::get_editor_data();
@@ -965,6 +1468,111 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 	} else if (cmd == "audio_solo") {
 		AudioServer::get_singleton()->set_bus_solo(path.to_int(), value == "true");
 		_send_audio();
+	} else if (cmd == "animation") {
+		_send_animation();
+	} else if (cmd == "animation_play") {
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		if (player) {
+			player->play(value);
+		}
+		_send_animation();
+	} else if (cmd == "animation_stop") {
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		if (player) {
+			player->stop();
+		}
+		_send_animation();
+	} else if (cmd == "animation_active") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		if (mixer) {
+			mixer->set_active(value == "true");
+		}
+		_send_animation();
+	} else if (cmd == "tilemap") {
+		_send_tilemap();
+	} else if (cmd == "theme") {
+		_send_theme();
+	} else if (cmd == "spriteframes") {
+		_send_spriteframes();
+	} else if (cmd == "spriteframes_play") {
+		Node *node = _find_node(path);
+		AnimatedSprite2D *sprite2d = Object::cast_to<AnimatedSprite2D>(node);
+		AnimatedSprite3D *sprite3d = Object::cast_to<AnimatedSprite3D>(node);
+		if (sprite2d) {
+			sprite2d->play(value);
+		} else if (sprite3d) {
+			sprite3d->play(value);
+		}
+		_send_spriteframes();
+	} else if (cmd == "spriteframes_stop") {
+		Node *node = _find_node(path);
+		AnimatedSprite2D *sprite2d = Object::cast_to<AnimatedSprite2D>(node);
+		AnimatedSprite3D *sprite3d = Object::cast_to<AnimatedSprite3D>(node);
+		if (sprite2d) {
+			sprite2d->stop();
+		} else if (sprite3d) {
+			sprite3d->stop();
+		}
+		_send_spriteframes();
+	} else if (cmd == "shader") {
+		_send_shader();
+	} else if (cmd == "shader_param") {
+		Node *node = _find_node(value);
+		Ref<Material> material;
+		CanvasItem *canvas = Object::cast_to<CanvasItem>(node);
+		GeometryInstance3D *geometry = Object::cast_to<GeometryInstance3D>(node);
+		if (canvas) {
+			material = canvas->get_material();
+		}
+		if (material.is_null() && geometry) {
+			material = geometry->get_material_override();
+		}
+		ShaderMaterial *shader_material = Object::cast_to<ShaderMaterial>(material.ptr());
+		if (shader_material) {
+			Variant parsed;
+			const String text = String(p_command.get("text", ""));
+			if (_parse_variant(text, parsed)) {
+				shader_material->set_shader_parameter(StringName(path), parsed);
+			}
+		}
+		_send_shader();
+	} else if (cmd == "search") {
+		_send_search(value);
+	} else if (cmd == "dock_generic") {
+		_send_dock_generic(value);
+	} else if (cmd == "project_settings") {
+		_send_project_settings();
+	} else if (cmd == "project_setting_set") {
+		const String name = String(p_command.get("name", ""));
+		const Variant current = ProjectSettings::get_singleton()->get_setting(name);
+		Variant parsed;
+		bool valid = true;
+		switch (current.get_type()) {
+			case Variant::BOOL:
+				parsed = value == "true";
+				break;
+			case Variant::INT:
+				parsed = value.to_int();
+				break;
+			case Variant::FLOAT:
+				parsed = value.to_float();
+				break;
+			case Variant::STRING:
+			case Variant::STRING_NAME:
+				parsed = value;
+				break;
+			case Variant::NODE_PATH:
+				parsed = NodePath(value);
+				break;
+			default:
+				valid = _parse_variant(value, parsed);
+				break;
+		}
+		if (valid && !name.is_empty()) {
+			ProjectSettings::get_singleton()->set_setting(name, parsed);
+			ProjectSettings::get_singleton()->save();
+		}
+		_send_project_settings();
 	} else if (cmd == "panel") {
 		_open_panel(value);
 	} else if (cmd == "close_native") {
@@ -1256,16 +1864,26 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		String call_hint;
 		language->complete_code(code, value, _selected_node() ? _selected_node() : root, &options, forced, call_hint);
 		Array items;
+		Array rich;
 		for (const ScriptLanguage::CodeCompletionOption &option : options) {
 			if (items.size() >= 400) {
 				break;
 			}
 			items.push_back(option.insert_text);
+			Dictionary entry;
+			entry["display"] = option.display;
+			entry["insert"] = option.insert_text;
+			entry["kind"] = int(option.kind);
+			entry["location"] = int(option.location);
+			rich.push_back(entry);
 		}
 		Dictionary event;
 		event["type"] = "complete";
 		event["path"] = value;
 		event["items"] = items;
+		event["options"] = rich;
+		event["forced"] = forced;
+		event["call_hint"] = call_hint;
 		_emit_event(event);
 	} else if (cmd == "script_saved") {
 		EditorFileSystem::get_singleton()->update_file(value);

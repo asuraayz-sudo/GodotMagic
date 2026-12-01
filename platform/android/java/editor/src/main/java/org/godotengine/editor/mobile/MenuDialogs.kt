@@ -130,7 +130,15 @@ private fun dockSubtitle(kind: String): String = when (kind) {
 	"output" -> "Mensagens e erros da engine"
 	"debugger" -> "Erros de script do projeto"
 	"audio" -> "Buses de áudio"
-	"animation" -> "Animação (versão simplificada)"
+	"animation" -> "Animação (players e árvores)"
+	"tilemap" -> "TileMap e células"
+	"tileset" -> "Fontes e tiles do TileSet"
+	"theme" -> "Itens do tema"
+	"spriteframes" -> "Animações de SpriteFrames"
+	"shader" -> "Parâmetros de shader"
+	"search" -> "Buscar nos arquivos"
+	"mesh_library" -> "Biblioteca de malhas"
+	"preloader" -> "Recursos pré-carregados"
 	else -> "Painel do editor"
 }
 

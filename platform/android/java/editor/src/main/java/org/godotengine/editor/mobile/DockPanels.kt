@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -87,6 +88,14 @@ fun DockScreen(
 		"output" -> OutputDockPanel(dock, bridge, onClose)
 		"debugger" -> DebuggerDockPanel(dock, bridge, onClose)
 		"audio" -> AudioDockPanel(dock, bridge, onClose)
+		"animation" -> AnimationDockPanel(dock, bridge, onClose)
+		"tilemap" -> TileMapDockPanel(dock, bridge, onClose, "TileMap")
+		"tileset" -> TileMapDockPanel(dock, bridge, onClose, "TileSet")
+		"theme" -> ThemeDockPanel(dock, bridge, onClose)
+		"spriteframes" -> SpriteFramesDockPanel(dock, bridge, onClose)
+		"shader" -> ShaderDockPanel(dock, bridge, onClose)
+		"search" -> SearchDockPanel(dock, state, bridge, onClose, onScript)
+		"mesh_library", "preloader", "other" -> GenericDockPanel(dock, bridge, onClose)
 		else -> UnsupportedDockPanel(dock, onClose)
 	}
 }
@@ -421,6 +430,397 @@ private fun AudioDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () ->
 							bridge?.send("audio_solo", if (bus.solo) "false" else "true", mapOf("path" to bus.index.toString()))
 						})
 					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	LaunchedEffect(Unit) { bridge?.requestAnimation() }
+	LaunchedEffect(bridge?.state?.selected) { bridge?.requestAnimation() }
+	val nodes = bridge?.animationNodes.orEmpty()
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader("Animação", dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar animações", size = 32, iconSize = 15, onClick = { bridge?.requestAnimation() })
+		}
+		if (nodes.isEmpty()) {
+			EmptyHint("Nenhum AnimationPlayer ou AnimationTree na cena.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(nodes, key = { it.id }) { node ->
+				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						GodotIcon(if (node.kind == "tree") "AnimationTree" else "AnimationPlayer", Modifier.size(17.dp))
+						Column(Modifier.weight(1f)) {
+							GText(node.name, size = 13, weight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							GText(node.path, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
+						if (node.kind == "player") {
+							GIconButton("Play", "Reproduzir", size = 32, iconSize = 15, selected = node.current.isNotEmpty(), onClick = {
+								val target = node.current.ifEmpty { node.animations.firstOrNull()?.name.orEmpty() }
+								if (target.isNotEmpty()) bridge?.playAnimation(node.id, target)
+							})
+							GIconButton("Stop", "Parar", size = 32, iconSize = 15, onClick = { bridge?.stopAnimation(node.id) })
+						} else {
+							GChip(if (node.active) "Ativo" else "Inativo", selected = node.active, onClick = {
+								bridge?.setAnimationActive(node.id, !node.active)
+							})
+						}
+					}
+					if (node.animations.isEmpty()) {
+						GText("Sem animações.", color = GodotColors.textDim, size = 11)
+					} else {
+						node.animations.forEach { anim ->
+							Row(
+								Modifier.fillMaxWidth().background(GodotColors.input).padding(horizontal = 8.dp, vertical = 6.dp),
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(8.dp),
+							) {
+								GodotIcon("Animation", Modifier.size(13.dp))
+								GText(anim.name, Modifier.weight(1f), size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+								GText("%.2fs · %d trilhas".format(anim.length, anim.tracks), color = GodotColors.textDim, size = 10)
+								GIconButton("Play", "Reproduzir ${anim.name}", size = 30, iconSize = 14, onClick = {
+									bridge?.playAnimation(node.id, anim.name)
+								})
+							}
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun TileMapDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit, title: String) {
+	LaunchedEffect(Unit) { bridge?.requestTilemap() }
+	val layers = bridge?.tilemaps.orEmpty()
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader(title, dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar tilemaps", size = 32, iconSize = 15, onClick = { bridge?.requestTilemap() })
+		}
+		if (layers.isEmpty()) {
+			EmptyHint("Nenhum TileMapLayer com TileSet na cena.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(layers, key = { it.id }) { layer ->
+				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						GodotIcon("TileMapLayer", Modifier.size(17.dp))
+						Column(Modifier.weight(1f)) {
+							GText(layer.name, size = 13, weight = FontWeight.SemiBold)
+							GText(layer.path, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
+						GText("${layer.usedCells} células", color = GodotColors.accentBright, size = 10)
+					}
+					if (layer.tileSet.isNotEmpty()) {
+						GText(layer.tileSet.removePrefix("res://"), color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					}
+					layer.sources.forEach { source ->
+						Row(
+							Modifier.fillMaxWidth().background(GodotColors.input).padding(horizontal = 8.dp, vertical = 6.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+						) {
+							GodotIcon("Texture2D", Modifier.size(14.dp))
+							Column(Modifier.weight(1f)) {
+								GText(source.name, size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+								GText("Fonte ${source.id} · ${source.tiles} tiles", color = GodotColors.textDim, size = 10)
+							}
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun ThemeDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	var query by remember { mutableStateOf("") }
+	LaunchedEffect(Unit) { bridge?.requestTheme() }
+	val theme = bridge?.themeState
+	val types = theme?.items.orEmpty().filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader("Tema", dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar tema", size = 32, iconSize = 15, onClick = { bridge?.requestTheme() })
+		}
+		if (theme != null) {
+			GText(
+				if (theme.source == "node") "Tema do nó selecionado" else "Tema do editor (padrão)",
+				color = GodotColors.textDim,
+				size = 10,
+				modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+			)
+		}
+		GTextField(query, { query = it }, placeholder = "Filtrar tipos do tema…", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
+		if (types.isEmpty()) {
+			EmptyHint("Nenhum item de tema encontrado.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(types, key = { it.name }) { type ->
+				var expanded by remember(type.name) { mutableStateOf(false) }
+				Column(Modifier.fillMaxWidth().background(GodotColors.base)) {
+					Row(
+						Modifier.fillMaxWidth().gClickable { expanded = !expanded }.padding(horizontal = 12.dp, vertical = 10.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+					) {
+						GodotIcon(if (expanded) "GuiTreeArrowDown" else "GuiTreeArrowRight", Modifier.size(14.dp), 0.7f)
+						GText(type.name, Modifier.weight(1f), size = 13, weight = FontWeight.SemiBold)
+						GText("${type.colors.size + type.constants.size + type.fontSizes.size + type.fonts.size + type.styles.size + type.icons.size}", color = GodotColors.textDim, size = 10)
+					}
+					if (expanded) {
+						Column(Modifier.fillMaxWidth().padding(start = 30.dp, end = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+							type.colors.forEach { color ->
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+									GText(color.name, Modifier.weight(1f), color = GodotColors.textDim, size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+									GText(color.value, color = GodotColors.accentBright, size = 11, family = FontFamily.Monospace)
+								}
+							}
+							type.constants.forEach { constant ->
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+									GText(constant.name, Modifier.weight(1f), color = GodotColors.textDim, size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+									GText(constant.value, color = GodotColors.accentBright, size = 11, family = FontFamily.Monospace)
+								}
+							}
+							type.fontSizes.forEach { fontSize ->
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+									GText(fontSize.name, Modifier.weight(1f), color = GodotColors.textDim, size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+									GText(fontSize.value + " px", color = GodotColors.accentBright, size = 11, family = FontFamily.Monospace)
+								}
+							}
+							(type.fonts + type.styles + type.icons).forEach { name ->
+								GText(name, color = GodotColors.textDim, size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							}
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun SpriteFramesDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	LaunchedEffect(Unit) { bridge?.requestSpriteFrames() }
+	LaunchedEffect(bridge?.state?.selected) { bridge?.requestSpriteFrames() }
+	val sprites = bridge?.spriteFrames.orEmpty()
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader("SpriteFrames", dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar SpriteFrames", size = 32, iconSize = 15, onClick = { bridge?.requestSpriteFrames() })
+		}
+		if (sprites.isEmpty()) {
+			EmptyHint("Nenhum AnimatedSprite2D/3D na cena.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(sprites, key = { it.id }) { sprite ->
+				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						GodotIcon("AnimatedSprite2D", Modifier.size(17.dp))
+						Column(Modifier.weight(1f)) {
+							GText(sprite.name, size = 13, weight = FontWeight.SemiBold)
+							GText(sprite.path, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
+						GIconButton("Stop", "Parar", size = 32, iconSize = 15, onClick = { bridge?.stopSpriteFrames(sprite.id) })
+					}
+					sprite.animations.forEach { anim ->
+						Row(
+							Modifier.fillMaxWidth().background(if (anim.name == sprite.animation) GodotColors.accentDim else GodotColors.input)
+								.gClickable { bridge?.playSpriteFrames(sprite.id, anim.name) }
+								.padding(horizontal = 8.dp, vertical = 6.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+						) {
+							GodotIcon("Animation", Modifier.size(13.dp))
+							Column(Modifier.weight(1f)) {
+								GText(anim.name, size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+								GText(
+									"%.1f fps · %s · %d quadros".format(anim.speed, if (anim.loop) "loop" else "uma vez", anim.frameCount),
+									color = GodotColors.textDim,
+									size = 10,
+								)
+							}
+							if (anim.name == sprite.animation && sprite.playing) {
+								GodotIcon("Play", Modifier.size(14.dp))
+							} else {
+								GodotIcon("Play", Modifier.size(14.dp), 0.5f)
+							}
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun ShaderDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	LaunchedEffect(Unit) { bridge?.requestShader() }
+	val shaders = bridge?.shaders.orEmpty()
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader("Shader", dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar shaders", size = 32, iconSize = 15, onClick = { bridge?.requestShader() })
+		}
+		if (shaders.isEmpty()) {
+			EmptyHint("Nenhum ShaderMaterial na cena.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(shaders, key = { it.id }) { shader ->
+				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						GodotIcon("ShaderMaterial", Modifier.size(17.dp))
+						Column(Modifier.weight(1f)) {
+							GText(shader.name, size = 13, weight = FontWeight.SemiBold)
+							GText(shader.path, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
+					}
+					if (shader.shader.isNotEmpty()) {
+						GText(shader.shader.removePrefix("res://"), color = GodotColors.accentBright, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					}
+					if (shader.params.isEmpty()) {
+						GText("Shader sem parâmetros.", color = GodotColors.textDim, size = 11)
+					} else {
+						shader.params.forEach { param ->
+							ShaderParamRow(shader.id, param, bridge)
+						}
+					}
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun ShaderParamRow(nodeId: String, param: ShaderParam, bridge: MobileBridge?) {
+	var text by remember(param.name, param.value) { mutableStateOf(param.value) }
+	Column(Modifier.fillMaxWidth().background(GodotColors.input).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			GText(param.name, Modifier.weight(1f), size = 11, weight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+			GText(param.type, color = GodotColors.textDim, size = 9)
+		}
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			GTextField(text, { text = it }, modifier = Modifier.weight(1f), textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = GodotColors.text, fontFamily = FontFamily.Monospace))
+			GIconButton("Save", "Aplicar", size = 34, iconSize = 15, selected = text != param.value, onClick = {
+				bridge?.setShaderParam(nodeId, param.name, text)
+			})
+		}
+	}
+}
+
+@Composable
+private fun SearchDockPanel(
+	dock: DockItem,
+	state: EditorState,
+	bridge: MobileBridge?,
+	onClose: () -> Unit,
+	onScript: (File) -> Unit,
+) {
+	var query by remember { mutableStateOf("") }
+	val result = bridge?.searchState
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader("Buscar nos arquivos", dock.icon, onClose)
+		Row(
+			Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			GTextField(query, { query = it }, placeholder = "Texto para procurar…", modifier = Modifier.weight(1f), onDone = { bridge?.requestSearch(query) })
+			GButton("Buscar", icon = "Search", height = 36, selected = true, enabled = query.isNotBlank(), onClick = { bridge?.requestSearch(query) })
+		}
+		GDivider()
+		val hits = result?.items.orEmpty()
+		when {
+			result == null -> EmptyHint("Digite um texto e toque em Buscar.")
+			hits.isEmpty() -> EmptyHint("Nenhum resultado para \"${result.query}\".")
+			else -> LazyColumn(Modifier.fillMaxSize()) {
+				items(hits) { hit ->
+					Row(
+						Modifier.fillMaxWidth().background(GodotColors.base).gClickable {
+							if (state.project.isNotEmpty()) {
+								onScript(File(state.project, hit.path.removePrefix("res://")))
+							}
+						}.padding(horizontal = 12.dp, vertical = 8.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+					) {
+						GodotIcon(GodotAssets.fileIcon(File(hit.path.removePrefix("res://"))), Modifier.size(15.dp))
+						Column(Modifier.weight(1f)) {
+							GText(hit.text.ifEmpty { "(linha vazia)" }, size = 12, maxLines = 2, overflow = TextOverflow.Ellipsis)
+							GText(
+								"${hit.path.removePrefix("res://")} · ${hit.line}:${hit.column}",
+								color = GodotColors.textDim,
+								size = 10,
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+							)
+						}
+					}
+					GDivider()
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun GenericDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
+	LaunchedEffect(dock.id) { bridge?.requestDockGeneric(dock.id) }
+	val generic = bridge?.dockGeneric
+	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+		DockHeader(dock.title.ifEmpty { "Painel" }, dock.icon, onClose) {
+			GIconButton("Reload", "Atualizar painel", size = 32, iconSize = 15, onClick = { bridge?.requestDockGeneric(dock.id) })
+		}
+		if (generic == null || generic.items.isEmpty()) {
+			EmptyHint("Este painel não expõe controles para o celular. Use as abas Cena, Inspetor, Arquivos e Scripts.")
+			return@Column
+		}
+		LazyColumn(Modifier.fillMaxSize()) {
+			items(generic.items, key = { it.id }) { item ->
+				Row(
+					Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 12.dp, vertical = 8.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					if (item.icon.isNotEmpty()) {
+						GodotIcon(item.icon, Modifier.size(16.dp), if (item.disabled) 0.35f else 1f)
+					} else {
+						GodotIcon("Button", Modifier.size(16.dp), 0.7f)
+					}
+					GText(
+						item.label.ifEmpty { item.text },
+						Modifier.weight(1f),
+						color = if (item.disabled) GodotColors.textDisabled else GodotColors.text,
+						size = 12,
+						maxLines = 2,
+						overflow = TextOverflow.Ellipsis,
+					)
+					GChip(
+						if (item.menu) "Menu" else if (item.pressed) "Ativo" else "Ação",
+						selected = item.pressed,
+						enabled = !item.disabled,
+						onClick = {
+							if (item.menu) {
+								bridge?.send("menu", "button/${item.id}")
+							} else {
+								bridge?.send("button", item.id)
+							}
+							bridge?.requestDockGeneric(dock.id)
+						},
+					)
 				}
 				GDivider()
 			}

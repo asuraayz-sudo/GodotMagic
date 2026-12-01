@@ -17,6 +17,7 @@ object GodotAssets {
 		"Groups", "Signals", "Import", "Animation", "TileMapLayer", "Theme", "UndoRedo", "Redo",
 		"Edit", "New", "CopyNodePath", "Node2D", "Node3D", "EditorDock", "EditorPlugin",
 		"PackedScene", "Texture2D", "AudioStream", "FontFile", "ShaderMaterial", "Animation",
+		"AnimationTree", "SpriteFrames", "TileSet", "MeshLibrary", "ResourcePreloader", "ProjectSettings",
 		"TileMapLayer", "CheckButton", "CheckBox", "MenuButton", "OptionButton", "Label", "Button",
 		"GridContainer", "VBoxContainer", "HBoxContainer", "MarginContainer", "PanelContainer",
 		"Control", "Timer", "CollisionShape2D", "CollisionShape3D", "CharacterBody2D",

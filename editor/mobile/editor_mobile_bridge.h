@@ -62,6 +62,15 @@ class EditorMobileBridge : public Node {
 	void _send_audio();
 	void _send_imports();
 	void _send_import_info(const String &p_path);
+	void _send_animation();
+	void _send_tilemap();
+	void _send_theme();
+	void _send_spriteframes();
+	void _send_shader();
+	void _send_search(const String &p_query);
+	void _send_dock_generic(const String &p_id);
+	void _collect_dock_buttons(Node *p_node, Array &r_items);
+	void _send_project_settings();
 
 	// Assinatura leve para evitar remontar todo o estado a cada quadro.
 	String _state_signature();
