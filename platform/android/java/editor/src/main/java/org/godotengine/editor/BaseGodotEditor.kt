@@ -226,6 +226,7 @@ abstract class BaseGodotEditor : GodotActivity(), GameMenuFragment.GameMenuListe
 	}
 
 	internal fun closeProject() {
+		GodotMagicKeepAliveService.stop(this)
 		onNewGodotInstanceRequested(arrayOf(EDITOR_PROJECT_MANAGER_ARG))
 	}
 
@@ -295,6 +296,9 @@ abstract class BaseGodotEditor : GodotActivity(), GameMenuFragment.GameMenuListe
 		if (editorWindowInfo == EDITOR_MAIN_INFO) {
 			MobileUi.installEditor(this, { mobileBridge }) {
 				commandLine.any { it == EDITOR_ARG || it == EDITOR_ARG_SHORT }
+			}
+			if (commandLine.any { it == EDITOR_ARG || it == EDITOR_ARG_SHORT }) {
+				GodotMagicKeepAliveService.start(this)
 			}
 		}
 	}

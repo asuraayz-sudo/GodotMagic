@@ -43,6 +43,8 @@ Este é um fork experimental, mantido de forma independente. Não é uma build o
 
 - **Navegação por abas.** Vista, Cena, Inspetor, Arquivos, Scripts e Painéis ficam na barra inferior. Em telas com pelo menos 720 dp de largura, a navegação passa para uma rail lateral e o painel abre ao lado da viewport.
 - **Viewport integrada.** A área 2D/3D é a renderização real da engine, posicionada no layout Compose. A barra superior alterna entre 2D e 3D e expõe seleção, mover, rotacionar, escala, zoom e enquadramento.
+- **Desfazer e refazer flutuantes.** Dois botões ficam sobre a viewport, sem precisar voltar à barra superior. O histórico é o mesmo da cena e dos painéis da engine.
+- **Sessão em segundo plano.** Um serviço em primeiro plano mantém o processo do editor ativo ao alternar de aplicativo, e o botão Voltar na vista principal minimiza o projeto em vez de fechá-lo.
 - **Árvore da cena.** Adicionar, duplicar, excluir, renomear, alternar visibilidade e anexar scripts. A seleção múltipla funciona no toque, e o botão de inspecionar leva direto ao nó escolhido.
 - **Inspetor nativo.** Busca de propriedades, seções recolhíveis, campos de texto e numéricos, seletores para enums e validação antes de aplicar o valor. As alterações passam pela mesma ponte usada pelas ferramentas da engine.
 - **Arquivos do projeto.** Navegação por caminhos `res://`, criação de cena, script e pasta, renomeação, exclusão e reescaneamento do projeto.

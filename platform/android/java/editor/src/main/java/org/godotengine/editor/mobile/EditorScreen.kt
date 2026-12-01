@@ -2,6 +2,7 @@ package org.godotengine.editor.mobile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -120,7 +122,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	BackHandler {
 		when {
 			tab != EditorTab.VIEW -> tab = EditorTab.VIEW
-			else -> leaving = true
+			else -> activity.moveTaskToBack(true)
 		}
 	}
 
@@ -158,6 +160,12 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 								Box(Modifier.fillMaxSize().background(GodotColors.background), contentAlignment = Alignment.Center) {
 									GLoading("Abrindo o projeto…")
 								}
+							}
+							if (state.ready && state.panel.isEmpty() && state.dialog.isEmpty()) {
+								ViewportHistoryOverlay(
+									bridge = bridge,
+									modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+								)
 							}
 						}
 					}
@@ -419,6 +427,21 @@ private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
 		})
 	}
 	GDivider()
+}
+
+@Composable
+private fun ViewportHistoryOverlay(bridge: MobileBridge?, modifier: Modifier = Modifier) {
+	Column(
+		modifier
+			.background(GodotColors.base.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
+			.border(1.dp, GodotColors.borderLight.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+			.padding(4.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.spacedBy(2.dp),
+	) {
+		GIconButton("UndoRedo", "Desfazer", size = 42, iconSize = 21) { bridge?.send("undo") }
+		GIconButton("Redo", "Refazer", size = 42, iconSize = 21) { bridge?.send("redo") }
+	}
 }
 
 @Composable
