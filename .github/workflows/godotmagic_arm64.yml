@@ -1,0 +1,66 @@
+name: GodotMagic Android arm64
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: godotmagic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: godotmagic-arm64
+        continue-on-error: true
+
+      - uses: ./.github/actions/godot-deps
+
+      - name: Download Swappy
+        run: python ./misc/scripts/install_swappy_android.py
+
+      - name: Compile engine (arm64)
+        uses: ./.github/actions/godot-build
+        with:
+          platform: android
+          target: editor
+          scons-flags: arch=arm64 production=yes module_text_server_fb_enabled=yes swappy=yes
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: godotmagic-arm64
+        continue-on-error: true
+
+      - name: Build APK
+        working-directory: platform/android/java
+        run: ./gradlew generateGodotEditor
+
+      - name: Check APK is arm64 only
+        run: |
+          mkdir out
+          cp bin/android_editor_builds/android_editor-android-release*.apk out/GodotMagic-arm64.apk
+          abis=$(unzip -Z1 out/GodotMagic-arm64.apk 'lib/*' | cut -d/ -f2 | sort -u)
+          echo "ABIs: $abis"
+          test "$abis" = "arm64-v8a"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodotMagic-arm64
+          path: out/GodotMagic-arm64.apk
+          if-no-files-found: error

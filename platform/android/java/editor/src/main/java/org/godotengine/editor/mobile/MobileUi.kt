@@ -1,0 +1,53 @@
+package org.godotengine.editor.mobile
+
+import android.widget.FrameLayout
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.IntRect
+import org.godotengine.editor.BaseGodotEditor
+import org.godotengine.editor.R
+
+@Composable
+fun MagicTheme(content: @Composable () -> Unit) = MaterialTheme(
+	colorScheme = darkColorScheme(
+		primary = Color(0xFF8AB4FF),
+		secondary = Color(0xFFB9C6E4),
+		background = Color(0xFF101318),
+		surface = Color(0xFF161A21),
+	),
+	content = content,
+)
+
+object MobileUi {
+	/** Monta a interface Compose por cima do editor. */
+	fun installEditor(activity: BaseGodotEditor, bridge: () -> MobileBridge?, isProject: () -> Boolean) {
+		val view = activity.findViewById<ComposeView>(R.id.godot_magic_ui) ?: return
+		view.setContent {
+			MagicTheme {
+				if (isProject()) {
+					EditorScreen(activity, bridge()) { placeViewport(activity, it) }
+				} else {
+					ProjectsScreen(activity)
+				}
+			}
+		}
+	}
+
+	/** Recorta a superfície real da engine na área reservada pelo layout. */
+	private fun placeViewport(activity: BaseGodotEditor, bounds: IntRect) {
+		if (bounds.width <= 0 || bounds.height <= 0) return
+		val container = activity.findViewById<FrameLayout>(R.id.godot_fragment_container) ?: return
+		val params = container.layoutParams as android.view.ViewGroup.MarginLayoutParams
+		if (params.width == bounds.width && params.height == bounds.height &&
+			params.leftMargin == bounds.left && params.topMargin == bounds.top
+		) return
+		params.width = bounds.width
+		params.height = bounds.height
+		params.leftMargin = bounds.left
+		params.topMargin = bounds.top
+		container.layoutParams = params
+	}
+}
