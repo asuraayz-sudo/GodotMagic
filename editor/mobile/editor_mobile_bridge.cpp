@@ -1835,7 +1835,7 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		const String anim_name = p_command.get("animation", "");
 		const int track = String(p_command.get("track", "-1")).to_int();
 		const int key = String(p_command.get("key", "-1")).to_int();
-		const double time = String(p_command.get("time", "0")).to_double();
+		const double time = String(p_command.get("time", "0")).to_float();
 		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
 		if (anim.is_valid() && track >= 0 && track < anim->get_track_count() && key >= 0 && key < anim->track_get_key_count(track)) {
 			const double old_time = anim->track_get_key_time(track, key);
@@ -1868,7 +1868,7 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
 		const String anim_name = p_command.get("animation", "");
 		const int track = String(p_command.get("track", "-1")).to_int();
-		const double time = String(p_command.get("time", "0")).to_double();
+		const double time = String(p_command.get("time", "0")).to_float();
 		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
 		if (anim.is_valid() && track >= 0 && track < anim->get_track_count()) {
 			Variant key_value;
