@@ -20,6 +20,7 @@
 #include "core/math/quaternion.h"
 #include "core/math/transform_2d.h"
 #include "core/math/transform_3d.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/variant/variant_parser.h"
