@@ -159,7 +159,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 		}
 		GDivider()
 
-		val node = selectedNode
+		val node = selectedNode ?: return@Column
 		if (node != null) {
 			Row(
 				Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp),
@@ -288,7 +288,7 @@ private fun AnimationTimeline(
 			)
 			GIconButton("Add", "Aumentar zoom", size = 30, iconSize = 15, onClick = { setZoom(zoom * 1.35f) })
 			GButton("Ajustar", height = 30, onClick = {
-				zoom = (viewportWidth / (basePxPerSec * length)).coerceIn(0.25f, 8f)
+				zoom = (viewportWidth / (basePxPerSec * length.toFloat())).coerceIn(0.25f, 8f)
 				viewStart = 0.0
 			})
 			Spacer(Modifier.weight(1f))
