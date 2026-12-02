@@ -141,7 +141,7 @@ fun ScenePanel(state: EditorState, bridge: MobileBridge?, onInspect: () -> Unit)
 	}
 
 	if (adding) {
-		AddNodeDialog(
+		NodeTypePickerDialog(
 			types = bridge?.nodeTypes.orEmpty(),
 			onRequest = { bridge?.send("node_types") },
 			onDismiss = { adding = false },
@@ -250,11 +250,13 @@ private fun SceneNodeRow(
 }
 
 @Composable
-private fun AddNodeDialog(
+internal fun NodeTypePickerDialog(
 	types: List<NodeTypeInfo>,
 	onRequest: () -> Unit,
 	onDismiss: () -> Unit,
 	onPick: (String) -> Unit,
+	title: String = "Adicionar nó",
+	placeholder: String = "Buscar classe…",
 ) {
 	var query by remember { mutableStateOf("") }
 	androidx.compose.runtime.LaunchedEffect(types.isEmpty()) {
@@ -264,9 +266,9 @@ private fun AddNodeDialog(
 	val matches = if (query.isBlank()) names else names.filter {
 		it.name.contains(query, ignoreCase = true) || it.parent.contains(query, ignoreCase = true)
 	}
-	GDialog("Adicionar nó", onDismiss) {
+	GDialog(title, onDismiss) {
 		Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-			GTextField(query, { query = it }, placeholder = "Buscar classe…", modifier = Modifier.fillMaxWidth())
+			GTextField(query, { query = it }, placeholder = placeholder, modifier = Modifier.fillMaxWidth())
 			if (query.isNotBlank() && names.none { it.name.equals(query.trim(), ignoreCase = true) }) {
 				GButton("Usar \"${query.trim()}\"", icon = "Add", selected = true, onClick = { onPick(query.trim()) })
 			}

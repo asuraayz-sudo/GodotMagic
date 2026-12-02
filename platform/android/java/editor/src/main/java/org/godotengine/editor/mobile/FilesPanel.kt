@@ -130,9 +130,20 @@ fun FilesPanel(state: EditorState, bridge: MobileBridge?, onSceneOpened: () -> U
 	if (menuTarget == "menu") {
 		NewFileDialog(
 			onScene = { type -> newTarget = "scene:$type" },
+			onOther = { newTarget = "scene_type" },
 			onScript = { newTarget = "script" },
 			onFolder = { newTarget = "folder" },
 			onDismiss = { newTarget = null },
+		)
+	}
+	if (menuTarget == "scene_type") {
+		NodeTypePickerDialog(
+			types = bridge?.nodeTypes.orEmpty(),
+			onRequest = { bridge?.send("node_types") },
+			onDismiss = { newTarget = "menu" },
+			onPick = { type -> newTarget = "scene:$type" },
+			title = "Tipo da nova cena",
+			placeholder = "Buscar tipo de nó…",
 		)
 	}
 	if (menuTarget?.startsWith("scene:") == true) {
@@ -276,6 +287,7 @@ private fun FileActionsDialog(name: String, onRename: () -> Unit, onDelete: () -
 @Composable
 private fun NewFileDialog(
 	onScene: (String) -> Unit,
+	onOther: () -> Unit,
 	onScript: () -> Unit,
 	onFolder: () -> Unit,
 	onDismiss: () -> Unit,
@@ -285,6 +297,7 @@ private fun NewFileDialog(
 			GButton("Cena 2D", icon = "Node2D", selected = true, modifier = Modifier.fillMaxWidth(), onClick = { onScene("Node2D") })
 			GButton("Cena 3D", icon = "Node3D", modifier = Modifier.fillMaxWidth(), onClick = { onScene("Node3D") })
 			GButton("Cena de interface", icon = "Control", modifier = Modifier.fillMaxWidth(), onClick = { onScene("Control") })
+			GButton("Outro tipo de nó…", icon = "Node", modifier = Modifier.fillMaxWidth(), onClick = onOther)
 			GButton("Script GDScript", icon = "Script", modifier = Modifier.fillMaxWidth(), onClick = onScript)
 			GButton("Pasta", icon = "Folder", modifier = Modifier.fillMaxWidth(), onClick = onFolder)
 			Spacer(Modifier.width(1.dp))
