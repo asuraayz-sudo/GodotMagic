@@ -30,6 +30,7 @@
 
 package org.godotengine.editor
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.View
 import androidx.annotation.CallSuper
@@ -53,6 +54,12 @@ open class GodotGame : BaseGodotGame() {
 
 	private val expandGameMenuButton: View? by lazy { findViewById(R.id.game_menu_expand_button) }
 
+	// GodotMagic: o teste do jogo começa em paisagem e o usuário pode alternar
+	// para retrato pelo botão no overlay. Requisições de orientação vindas da
+	// engine/projeto são ignoradas para evitar a rotação "bugada".
+	private var testLandscape = true
+	private var testOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		gameMenuState.clear()
 		intent.getBundleExtra(EXTRA_GAME_MENU_STATE)?.let {
@@ -63,8 +70,14 @@ open class GodotGame : BaseGodotGame() {
 
 		super.onCreate(savedInstanceState)
 
+		applyTestOrientation(true)
+
 		findViewById<androidx.compose.ui.platform.ComposeView>(R.id.godot_magic_game_overlay)?.let {
-			installGameOverlay(it) { closeGameWindow() }
+			installGameOverlay(
+				it,
+				onClose = { closeGameWindow() },
+				onToggleOrientation = { toggleTestOrientation() },
+			)
 		}
 
 		gameMenuContainer?.isVisible = shouldShowGameMenuBar()
@@ -109,6 +122,30 @@ open class GodotGame : BaseGodotGame() {
 	override fun getEditorGameEmbedMode() = GameMenuUtils.GameEmbedMode.DISABLED
 
 	override fun overrideOrientationRequest() = false
+
+	override fun setRequestedOrientation(requestedOrientation: Int) {
+		// Só aplica a orientação escolhida pelo usuário; ignora o que o projeto
+		// (ex.: window/handheld/orientation) tentar impor durante o teste.
+		if (requestedOrientation != testOrientation) {
+			return
+		}
+		super.setRequestedOrientation(requestedOrientation)
+	}
+
+	private fun toggleTestOrientation(): Boolean {
+		applyTestOrientation(!testLandscape)
+		return testLandscape
+	}
+
+	private fun applyTestOrientation(landscape: Boolean) {
+		testLandscape = landscape
+		testOrientation = if (landscape) {
+			ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+		} else {
+			ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+		}
+		requestedOrientation = testOrientation
+	}
 
 	override fun suspendGame(suspended: Boolean) {
 		val actionBundle = Bundle().apply {

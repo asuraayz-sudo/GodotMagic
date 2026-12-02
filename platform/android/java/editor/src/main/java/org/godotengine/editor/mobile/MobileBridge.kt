@@ -331,6 +331,18 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var propertyErrors by mutableStateOf<Map<String, String>>(emptyMap())
 		private set
 
+	var runtimeError by mutableStateOf<String?>(null)
+		private set
+
+	var settingValues by mutableStateOf<Map<String, String>>(emptyMap())
+		private set
+
+	fun clearRuntimeError() {
+		runtimeError = null
+	}
+
+	fun requestSetting(name: String) = send("project_setting_get", name)
+
 	fun clearPropertyError(path: String) {
 		if (propertyErrors.containsKey(path)) {
 			propertyErrors = propertyErrors - path
@@ -812,6 +824,15 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					if (propertyErrors.containsKey(path)) propertyErrors = propertyErrors - path
 				} else {
 					propertyErrors = propertyErrors + (path to json.optString("message", "Valor inválido."))
+				}
+			}
+			"runtime_error" -> {
+				runtimeError = json.optString("message").ifBlank { "Erro desconhecido no jogo." }
+			}
+			"project_setting_value" -> {
+				val name = json.optString("name")
+				if (name.isNotEmpty()) {
+					settingValues = settingValues + (name to json.optString("value"))
 				}
 			}
 			"project_settings" -> {

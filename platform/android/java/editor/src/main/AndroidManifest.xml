@@ -64,7 +64,7 @@
             android:exported="false"
             android:icon="@mipmap/themed_icon"
             android:launchMode="singleInstancePerTask"
-            android:screenOrientation="fullUser"
+            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <layout
                 android:defaultWidth="@dimen/editor_default_window_width"

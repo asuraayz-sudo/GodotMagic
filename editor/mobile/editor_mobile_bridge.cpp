@@ -24,6 +24,8 @@
 #include "core/object/script_language.h"
 #include "core/variant/variant_parser.h"
 #include "core/variant/variant_utility.h"
+#include "editor/debugger/editor_debugger_node.h"
+#include "editor/debugger/script_editor_debugger.h"
 #include "editor/docks/editor_dock.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_data.h"
@@ -1626,6 +1628,59 @@ void EditorMobileBridge::_send_project_settings() {
 	_emit_event(event);
 }
 
+void EditorMobileBridge::_send_project_setting(const String &p_name) {
+	if (p_name.is_empty()) {
+		return;
+	}
+	const Variant value = ProjectSettings::get_singleton()->get_setting(p_name);
+	Dictionary event;
+	event["type"] = "project_setting_value";
+	event["name"] = p_name;
+	event["value"] = _variant_text(value);
+	event["type_name"] = Variant::get_type_name(value.get_type());
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_hook_runtime_errors() {
+	if (runtime_error_hooked) {
+		return;
+	}
+	EditorDebuggerNode *debugger = EditorDebuggerNode::get_singleton();
+	if (!debugger) {
+		return;
+	}
+	ScriptEditorDebugger *session = debugger->get_default_debugger();
+	if (!session) {
+		return;
+	}
+	if (!session->is_connected("runtime_error", callable_mp(this, &EditorMobileBridge::_on_runtime_error))) {
+		session->connect("runtime_error", callable_mp(this, &EditorMobileBridge::_on_runtime_error));
+	}
+	runtime_error_hooked = true;
+}
+
+void EditorMobileBridge::_on_runtime_error(const String &p_message) {
+	if (runtime_error_handling || p_message.strip_edges().is_empty()) {
+		return;
+	}
+	EditorInterface *editor_interface = EditorInterface::get_singleton();
+	const bool playing = editor_interface && editor_interface->is_playing_scene();
+
+	Dictionary event;
+	event["type"] = "runtime_error";
+	event["message"] = p_message;
+	event["playing"] = playing;
+	_emit_event(event);
+
+	if (playing) {
+		// GodotMagic: um erro durante o teste encerra o jogo e devolve o usuário
+		// ao editor, onde o popup com o erro é exibido. O stop é adiado para não
+		// destruir a sessão do depurador no meio do processamento da mensagem.
+		runtime_error_handling = true;
+		editor_interface->call_deferred("stop_playing_scene");
+	}
+}
+
 String EditorMobileBridge::_state_signature() {
 	EditorNode *editor = EditorNode::get_singleton();
 	EditorData &data = EditorNode::get_editor_data();
@@ -2024,6 +2079,8 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_dock_generic(value);
 	} else if (cmd == "project_settings") {
 		_send_project_settings();
+	} else if (cmd == "project_setting_get") {
+		_send_project_setting(value);
 	} else if (cmd == "project_setting_set") {
 		const String name = String(p_command.get("name", ""));
 		const Variant current = ProjectSettings::get_singleton()->get_setting(name);
@@ -2053,6 +2110,7 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (valid && !name.is_empty()) {
 			ProjectSettings::get_singleton()->set_setting(name, parsed);
 			ProjectSettings::get_singleton()->save();
+			_send_project_setting(name);
 		}
 		_send_project_settings();
 	} else if (cmd == "panel") {
@@ -2092,10 +2150,12 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 	} else if (cmd == "play") {
 		if (root) {
 			editor->save_all_scenes();
+			runtime_error_handling = false;
 			editor_interface->play_current_scene();
 		}
 	} else if (cmd == "play_project") {
 		editor->save_all_scenes();
+		runtime_error_handling = false;
 		if (String(GLOBAL_GET("application/run/main_scene")).is_empty() && root && !root->get_scene_file_path().is_empty()) {
 			ProjectSettings::get_singleton()->set_setting("application/run/main_scene", root->get_scene_file_path());
 			ProjectSettings::get_singleton()->save();
@@ -2606,6 +2666,8 @@ void EditorMobileBridge::_notification(int p_what) {
 		EditorSettings::get_singleton()->set_setting("run/window_placement/android_window", 1);
 		EditorSettings::get_singleton()->set_setting("run/window_placement/game_embed_mode", -1);
 	}
+
+	_hook_runtime_errors();
 
 	// Comandos são lidos sempre, mesmo durante importação/troca de cena,
 	// para a interface nunca parecer travada.

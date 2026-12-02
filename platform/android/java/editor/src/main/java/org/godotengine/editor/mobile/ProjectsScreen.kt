@@ -94,13 +94,14 @@ private fun createProject(name: String, rootType: String): File {
 
 		window/stretch/mode="canvas_items"
 		window/stretch/aspect="expand"
-		window/handheld/orientation=6
+		window/handheld/orientation=0
 
 		[rendering]
 
 		renderer/rendering_method="gl_compatibility"
 		renderer/rendering_method.mobile="gl_compatibility"
 		textures/vram_compression/import_etc2_astc=true
+		textures/canvas_textures/default_texture_filter=0
 		""".trimIndent() + "\n"
 	)
 	File(dir, "main.tscn").writeText("[gd_scene format=3]\n\n[node name=\"Main\" type=\"$rootType\"]\n")

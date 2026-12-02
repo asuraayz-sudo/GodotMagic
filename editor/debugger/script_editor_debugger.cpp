@@ -764,6 +764,12 @@ void ScriptEditorDebugger::_msg_error(uint64_t p_thread_id, const Array &p_data)
 	error->set_tooltip_text(0, tooltip);
 	error->set_tooltip_text(1, tooltip);
 
+	if (!oe.warning) {
+		// GodotMagic: permite que a interface móvel mostre um popup com o erro
+		// completo e encerre o teste do jogo.
+		emit_signal(SNAME("runtime_error"), time + "  " + tooltip);
+	}
+
 	if (warning_count == 0 && error_count == 0) {
 		expand_all_button->set_disabled(false);
 		collapse_all_button->set_disabled(false);
@@ -2069,6 +2075,7 @@ void ScriptEditorDebugger::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("remote_tree_select_requested", PropertyInfo(Variant::ARRAY, "ids")));
 	ADD_SIGNAL(MethodInfo("remote_tree_clear_selection_requested"));
 	ADD_SIGNAL(MethodInfo("output", PropertyInfo(Variant::STRING, "msg"), PropertyInfo(Variant::INT, "level")));
+	ADD_SIGNAL(MethodInfo("runtime_error", PropertyInfo(Variant::STRING, "message")));
 	ADD_SIGNAL(MethodInfo("stack_dump", PropertyInfo(Variant::ARRAY, "stack_dump")));
 	ADD_SIGNAL(MethodInfo("stack_frame_vars", PropertyInfo(Variant::INT, "num_vars")));
 	ADD_SIGNAL(MethodInfo("stack_frame_var", PropertyInfo(Variant::ARRAY, "data")));

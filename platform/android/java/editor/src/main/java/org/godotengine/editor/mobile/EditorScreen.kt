@@ -60,6 +60,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	var openedMain by remember { mutableStateOf(false) }
 	var openDock by remember { mutableStateOf<DockItem?>(null) }
 	var showSettings by remember { mutableStateOf(false) }
+	var showScreen by remember { mutableStateOf(false) }
 	var showMcp by remember { mutableStateOf(false) }
 	val mcp = remember(bridge) { McpServer { bridge } }
 
@@ -111,6 +112,11 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 
 	if (showSettings) {
 		ProjectSettingsScreen(bridge) { showSettings = false }
+		return
+	}
+
+	if (showScreen) {
+		QuickScreenDialog(bridge) { showScreen = false }
 		return
 	}
 
@@ -224,6 +230,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 			onDismiss = { moreMenu = false },
 			onDocks = { moreMenu = false; tab = EditorTab.DOCKS },
 			onSettings = { moreMenu = false; showSettings = true },
+			onScreen = { moreMenu = false; showScreen = true },
 			onMcp = { moreMenu = false; showMcp = true },
 			onRescan = { moreMenu = false; bridge?.send("rescan") },
 			onMainMenu = { moreMenu = false; mainMenu = true },
@@ -250,6 +257,10 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 			onBack = { id -> activeBridge.send("menu", id) },
 			onDismiss = { activeBridge.clearMenu() },
 		)
+	}
+	val runtimeError = activeBridge?.runtimeError
+	if (activeBridge != null && runtimeError != null) {
+		RuntimeErrorDialog(runtimeError) { activeBridge.clearRuntimeError() }
 	}
 }
 
@@ -521,6 +532,7 @@ private fun MoreMenuDialog(
 	onDismiss: () -> Unit,
 	onDocks: () -> Unit,
 	onSettings: () -> Unit,
+	onScreen: () -> Unit,
 	onMcp: () -> Unit,
 	onRescan: () -> Unit,
 	onMainMenu: () -> Unit,
@@ -530,6 +542,7 @@ private fun MoreMenuDialog(
 		Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
 			MoreItem("EditorDock", "Painéis da Godot", onDocks)
 			MoreItem("Tools", "Configurações do projeto", onSettings)
+			MoreItem("Image", "Tela e pixel art", onScreen)
 			MoreItem("Server", "MCP local (ferramentas de IA)", onMcp)
 			MoreItem("Reload", "Atualizar arquivos", onRescan)
 			MoreItem("MenuButton", "Menu principal", onMainMenu)

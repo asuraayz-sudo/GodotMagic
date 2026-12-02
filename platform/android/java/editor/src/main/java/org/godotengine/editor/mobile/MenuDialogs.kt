@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -179,6 +182,97 @@ fun DocksPanel(bridge: MobileBridge?, onOpen: (DockItem) -> Unit) {
 				}
 			}
 		}
+	}
+}
+
+private const val SETTING_VIEWPORT_WIDTH = "display/window/size/viewport_width"
+private const val SETTING_VIEWPORT_HEIGHT = "display/window/size/viewport_height"
+private const val SETTING_WINDOW_WIDTH = "display/window/size/window_width_override"
+private const val SETTING_WINDOW_HEIGHT = "display/window/size/window_height_override"
+private const val SETTING_TEXTURE_FILTER = "rendering/textures/canvas_textures/default_texture_filter"
+
+private val quickScreenSettings = listOf(
+	SETTING_VIEWPORT_WIDTH,
+	SETTING_VIEWPORT_HEIGHT,
+	SETTING_WINDOW_WIDTH,
+	SETTING_WINDOW_HEIGHT,
+	SETTING_TEXTURE_FILTER,
+)
+
+/** Ajustes rápidos de resolução do jogo e nitidez de pixel art. */
+@Composable
+fun QuickScreenDialog(bridge: MobileBridge?, onDismiss: () -> Unit) {
+	LaunchedEffect(Unit) {
+		quickScreenSettings.forEach { bridge?.requestSetting(it) }
+	}
+	val values = bridge?.settingValues.orEmpty()
+	GDialog("Tela e pixel art", onDismiss) {
+		Column(
+			Modifier.verticalScroll(rememberScrollState()),
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			GText("Viewport (resolução interna do jogo)", size = 12, weight = FontWeight.SemiBold)
+			QuickNumberField("Largura", SETTING_VIEWPORT_WIDTH, values, bridge, "1152")
+			QuickNumberField("Altura", SETTING_VIEWPORT_HEIGHT, values, bridge, "648")
+			GText("Tamanho da janela (0 = automático)", size = 12, weight = FontWeight.SemiBold)
+			QuickNumberField("Largura", SETTING_WINDOW_WIDTH, values, bridge, "0")
+			QuickNumberField("Altura", SETTING_WINDOW_HEIGHT, values, bridge, "0")
+			GDivider(Modifier.padding(vertical = 4.dp))
+			Row(
+				Modifier.fillMaxWidth(),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
+			) {
+				GCheckbox(
+					checked = (values[SETTING_TEXTURE_FILTER] ?: "1") == "0",
+					onChange = { bridge?.setProjectSetting(SETTING_TEXTURE_FILTER, if (it) "0" else "1") },
+				)
+				Column(Modifier.weight(1f)) {
+					GText("Pixel art nítida (Nearest)", size = 13)
+					GText(
+						"Evita o borrão ao ampliar sprites e texturas.",
+						color = GodotColors.textDim,
+						size = 10,
+					)
+				}
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Fechar", selected = true, onClick = onDismiss)
+			}
+		}
+	}
+}
+
+@Composable
+private fun QuickNumberField(
+	label: String,
+	name: String,
+	values: Map<String, String>,
+	bridge: MobileBridge?,
+	default: String,
+) {
+	var text by remember(name, values[name]) { mutableStateOf(values[name] ?: default) }
+	Row(
+		Modifier.fillMaxWidth(),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		GText(label, Modifier.width(64.dp), color = GodotColors.textDim, size = 12)
+		GTextField(
+			text,
+			{ text = it },
+			modifier = Modifier.weight(1f),
+			onDone = { bridge?.setProjectSetting(name, text) },
+		)
+		GIconButton(
+			"Save",
+			"Aplicar",
+			size = 34,
+			iconSize = 15,
+			selected = text != values[name],
+			onClick = { bridge?.setProjectSetting(name, text) },
+		)
 	}
 }
 

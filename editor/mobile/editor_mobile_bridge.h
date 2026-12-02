@@ -19,6 +19,8 @@ class EditorMobileBridge : public Node {
 	String last_state;
 	String last_signature;
 	bool configured = false;
+	bool runtime_error_hooked = false;
+	bool runtime_error_handling = false;
 
 	// Painel nativo original (mantido apenas como fallback de emergência).
 	PanelContainer *overlay = nullptr;
@@ -73,6 +75,9 @@ class EditorMobileBridge : public Node {
 	void _send_dock_generic(const String &p_id);
 	void _collect_dock_buttons(Node *p_node, Array &r_items);
 	void _send_project_settings();
+	void _send_project_setting(const String &p_name);
+	void _hook_runtime_errors();
+	void _on_runtime_error(const String &p_message);
 
 	// Assinatura leve para evitar remontar todo o estado a cada quadro.
 	String _state_signature();
