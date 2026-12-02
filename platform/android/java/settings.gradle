@@ -12,6 +12,8 @@ pluginManagement {
     }
     repositories {
         google()
+        // Espelho oficial do Maven Central para evitar bloqueios 429 no CI.
+        maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
         mavenCentral()
         gradlePluginPortal()
         maven { url "https://plugins.gradle.org/m2/" }
