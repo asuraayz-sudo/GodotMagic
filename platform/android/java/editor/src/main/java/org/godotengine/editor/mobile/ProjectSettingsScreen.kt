@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,7 +39,7 @@ fun ProjectSettingsScreen(bridge: MobileBridge?, onClose: () -> Unit) {
 
 	BackHandler { onClose() }
 
-	Column(Modifier.fillMaxSize().background(GodotColors.background).imePadding()) {
+	Column(Modifier.fillMaxSize().background(GodotColors.background).safeDrawingPadding()) {
 		Row(
 			Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
 			verticalAlignment = Alignment.CenterVertically,

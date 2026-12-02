@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,7 +36,7 @@ fun McpScreen(server: McpServer, onClose: () -> Unit) {
 	val context = LocalContext.current
 	var portText by remember { mutableStateOf(server.port.toString()) }
 
-	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
+	Column(Modifier.fillMaxSize().background(GodotColors.background).safeDrawingPadding()) {
 		Row(
 			Modifier.fillMaxWidth().height(52.dp).background(GodotColors.base).padding(horizontal = 4.dp),
 			verticalAlignment = Alignment.CenterVertically,

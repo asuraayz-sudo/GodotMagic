@@ -372,6 +372,13 @@ class Godot private constructor(val context: Context) {
 				window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
 				window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
 			}
+		} else if (isEditorBuild() && isEditorHint()) {
+			// A interface Compose do editor ocupa a tela inteira e aplica
+			// system bars + teclado via WindowInsets. Consumir os insets no
+			// decorView faria o Compose receber zero e o teclado cobriria os
+			// botões e o autocomplete do editor de scripts.
+			ViewCompat.setOnApplyWindowInsetsListener(rootView, null)
+			rootView.setPadding(0, 0, 0, 0)
 		} else {
 			if (rootView.rootWindowInsets != null) {
 				if (!useImmersive.get()) {

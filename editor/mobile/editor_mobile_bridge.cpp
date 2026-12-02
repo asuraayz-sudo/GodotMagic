@@ -23,6 +23,7 @@
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/variant/variant_parser.h"
+#include "core/variant/variant_utility.h"
 #include "editor/docks/editor_dock.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_data.h"
@@ -1200,6 +1201,82 @@ void EditorMobileBridge::_send_animation() {
 	_emit_event(event);
 }
 
+void EditorMobileBridge::_send_animation_detail(const String &p_id, const String &p_animation) {
+	Node *node = _find_node(p_id);
+	AnimationMixer *mixer = Object::cast_to<AnimationMixer>(node);
+	if (!mixer) {
+		return;
+	}
+	Ref<Animation> anim = mixer->get_animation(p_animation);
+	if (anim.is_null()) {
+		return;
+	}
+
+	AnimationPlayer *player = Object::cast_to<AnimationPlayer>(node);
+	static const char *track_type_names[] = {
+		"value", "position_3d", "rotation_3d", "scale_3d", "blend_shape",
+		"method", "bezier", "audio", "animation"
+	};
+
+	Array tracks;
+	for (int i = 0; i < anim->get_track_count(); i++) {
+		Dictionary track;
+		track["index"] = i;
+		track["path"] = String(anim->track_get_path(i));
+		const int type = int(anim->track_get_type(i));
+		track["type"] = type;
+		track["type_name"] = (type >= 0 && type < 9) ? String(track_type_names[type]) : String("track");
+		track["enabled"] = anim->track_is_enabled(i);
+		Array keys;
+		const int key_count = anim->track_get_key_count(i);
+		for (int k = 0; k < key_count; k++) {
+			Dictionary key;
+			key["time"] = anim->track_get_key_time(i, k);
+			key["transition"] = anim->track_get_key_transition(i, k);
+			String text = VariantUtilityFunctions::var_to_str(anim->track_get_key_value(i, k));
+			if (text.length() > 120) {
+				text = text.substr(0, 120) + "...";
+			}
+			key["value"] = text;
+			keys.push_back(key);
+		}
+		track["keys"] = keys;
+		tracks.push_back(track);
+	}
+
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Dictionary event;
+	event["type"] = "animation_detail";
+	event["id"] = p_id;
+	event["name"] = String(node->get_name());
+	event["path"] = root ? String(root->get_path_to(node)) : String(node->get_path());
+	event["animation"] = p_animation;
+	event["length"] = anim->get_length();
+	event["step"] = anim->get_step();
+	event["loop"] = int(anim->get_loop_mode());
+	const bool current_matches = player && player->is_valid() && String(player->get_current_animation()) == p_animation;
+	event["position"] = current_matches ? player->get_current_animation_position() : 0.0;
+	event["playing"] = current_matches ? player->is_playing() : false;
+	event["speed"] = current_matches ? player->get_playing_speed() : 1.0;
+	event["tracks"] = tracks;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_animation_position(const String &p_id) {
+	AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(p_id));
+	if (!player) {
+		return;
+	}
+	Dictionary event;
+	event["type"] = "animation_position";
+	event["id"] = p_id;
+	event["position"] = player->is_valid() ? player->get_current_animation_position() : 0.0;
+	event["playing"] = player->is_playing();
+	event["current"] = String(player->get_current_animation());
+	event["speed"] = player->get_playing_speed();
+	_emit_event(event);
+}
+
 void EditorMobileBridge::_send_tilemap() {
 	Node *root = EditorNode::get_singleton()->get_edited_scene();
 	Array items;
@@ -1722,18 +1799,177 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			player->play(value);
 		}
 		_send_animation();
+		_send_animation_detail(path, value);
+		_send_animation_position(path);
 	} else if (cmd == "animation_stop") {
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
 		if (player) {
 			player->stop();
 		}
 		_send_animation();
+		_send_animation_position(path);
 	} else if (cmd == "animation_active") {
 		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
 		if (mixer) {
 			mixer->set_active(value == "true");
 		}
 		_send_animation();
+	} else if (cmd == "animation_detail") {
+		_send_animation_detail(path, value);
+	} else if (cmd == "animation_position") {
+		_send_animation_position(path);
+	} else if (cmd == "animation_seek") {
+		const String anim_name = p_command.get("animation", "");
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		if (player) {
+			if (!anim_name.is_empty() && String(player->get_current_animation()) != anim_name) {
+				player->play(anim_name);
+				player->pause();
+			}
+			player->seek(value.to_float(), true);
+		}
+		_send_animation_detail(path, anim_name);
+		_send_animation_position(path);
+	} else if (cmd == "animation_key_move") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const int key = String(p_command.get("key", "-1")).to_int();
+		const double time = String(p_command.get("time", "0")).to_double();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count() && key >= 0 && key < anim->track_get_key_count(track)) {
+			const double old_time = anim->track_get_key_time(track, key);
+			const int key_count = anim->track_get_key_count(track);
+			bool blocked = false;
+			int new_index = 0;
+			for (int i = 0; i < key_count; i++) {
+				if (i == key) {
+					continue;
+				}
+				const double other_time = anim->track_get_key_time(track, i);
+				if (Math::is_equal_approx(other_time, time)) {
+					blocked = true;
+					break;
+				}
+				if (other_time < time) {
+					new_index++;
+				}
+			}
+			if (!blocked) {
+				undo_redo->create_action("Mover chave de animação");
+				undo_redo->add_do_method(anim.ptr(), "track_set_key_time", track, key, time);
+				undo_redo->add_undo_method(anim.ptr(), "track_set_key_time", track, new_index, old_time);
+				undo_redo->commit_action();
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_detail(path, anim_name);
+			}
+		}
+	} else if (cmd == "animation_key_insert") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const double time = String(p_command.get("time", "0")).to_double();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count()) {
+			Variant key_value;
+			bool can_insert = true;
+			switch (anim->track_get_type(track)) {
+				case Animation::TYPE_VALUE:
+					key_value = anim->value_track_interpolate(track, time);
+					break;
+				case Animation::TYPE_POSITION_3D:
+					key_value = anim->position_track_interpolate(track, time);
+					break;
+				case Animation::TYPE_ROTATION_3D:
+					key_value = anim->rotation_track_interpolate(track, time);
+					break;
+				case Animation::TYPE_SCALE_3D:
+					key_value = anim->scale_track_interpolate(track, time);
+					break;
+				case Animation::TYPE_BLEND_SHAPE:
+					key_value = anim->blend_shape_track_interpolate(track, time);
+					break;
+				default:
+					can_insert = false;
+					break;
+			}
+			if (can_insert) {
+				int existing = -1;
+				const int key_count = anim->track_get_key_count(track);
+				for (int i = 0; i < key_count; i++) {
+					if (Math::is_equal_approx(anim->track_get_key_time(track, i), time)) {
+						existing = i;
+						break;
+					}
+				}
+				Variant old_value;
+				real_t old_transition = 1.0f;
+				if (existing >= 0) {
+					old_value = anim->track_get_key_value(track, existing);
+					old_transition = anim->track_get_key_transition(track, existing);
+				}
+				const int index = anim->track_insert_key(track, time, key_value);
+				if (index >= 0) {
+					undo_redo->create_action("Inserir chave de animação");
+					undo_redo->add_do_method(anim.ptr(), "track_insert_key", track, time, key_value);
+					if (existing >= 0) {
+						undo_redo->add_undo_method(anim.ptr(), "track_insert_key", track, time, old_value, old_transition);
+					} else {
+						undo_redo->add_undo_method(anim.ptr(), "track_remove_key", track, index);
+					}
+					undo_redo->commit_action(false);
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_detail(path, anim_name);
+				}
+			}
+		}
+	} else if (cmd == "animation_key_remove") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const int key = String(p_command.get("key", "-1")).to_int();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count() && key >= 0 && key < anim->track_get_key_count(track)) {
+			const double time = anim->track_get_key_time(track, key);
+			const Variant key_value = anim->track_get_key_value(track, key);
+			const real_t transition = anim->track_get_key_transition(track, key);
+			undo_redo->create_action("Remover chave de animação");
+			undo_redo->add_do_method(anim.ptr(), "track_remove_key", track, key);
+			undo_redo->add_undo_method(anim.ptr(), "track_insert_key", track, time, key_value, transition);
+			undo_redo->commit_action();
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+		}
+	} else if (cmd == "animation_track_enabled") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count()) {
+			const bool enabled = value == "true";
+			const bool old = anim->track_is_enabled(track);
+			undo_redo->create_action("Alternar trilha de animação");
+			undo_redo->add_do_method(anim.ptr(), "track_set_enabled", track, enabled);
+			undo_redo->add_undo_method(anim.ptr(), "track_set_enabled", track, old);
+			undo_redo->commit_action();
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+		}
+	} else if (cmd == "animation_loop") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid()) {
+			const int mode = value.to_int();
+			const int old = int(anim->get_loop_mode());
+			undo_redo->create_action("Alterar loop da animação");
+			undo_redo->add_do_method(anim.ptr(), "set_loop_mode", mode);
+			undo_redo->add_undo_method(anim.ptr(), "set_loop_mode", old);
+			undo_redo->commit_action();
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+			_send_animation();
+		}
 	} else if (cmd == "tilemap") {
 		_send_tilemap();
 	} else if (cmd == "theme") {

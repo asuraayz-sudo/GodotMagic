@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -420,7 +420,7 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	val line = lineOf(value.text, cursor)
 	val column = columnOf(value.text, cursor)
 
-	Column(Modifier.fillMaxSize().background(GodotColors.background).imePadding()) {
+	Column(Modifier.fillMaxSize().background(GodotColors.background).safeDrawingPadding()) {
 		Row(
 			Modifier.fillMaxWidth().height(52.dp).background(GodotColors.base).padding(horizontal = 4.dp),
 			verticalAlignment = Alignment.CenterVertically,

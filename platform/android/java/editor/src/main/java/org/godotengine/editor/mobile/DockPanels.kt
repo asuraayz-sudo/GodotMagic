@@ -37,7 +37,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
-private fun DockHeader(title: String, icon: String, onClose: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+internal fun DockHeader(title: String, icon: String, onClose: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
 	Row(
 		Modifier.fillMaxWidth().height(46.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -52,7 +52,7 @@ private fun DockHeader(title: String, icon: String, onClose: () -> Unit, trailin
 }
 
 @Composable
-private fun EmptyHint(text: String) {
+internal fun EmptyHint(text: String) {
 	Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
 		GText(text, color = GodotColors.textDim, size = 12)
 	}
@@ -429,65 +429,6 @@ private fun AudioDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () ->
 						GChip("Solo", selected = bus.solo, onClick = {
 							bridge?.send("audio_solo", if (bus.solo) "false" else "true", mapOf("path" to bus.index.toString()))
 						})
-					}
-				}
-				GDivider()
-			}
-		}
-	}
-}
-
-@Composable
-private fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
-	LaunchedEffect(Unit) { bridge?.requestAnimation() }
-	LaunchedEffect(bridge?.state?.selected) { bridge?.requestAnimation() }
-	val nodes = bridge?.animationNodes.orEmpty()
-	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
-		DockHeader("Animação", dock.icon, onClose) {
-			GIconButton("Reload", "Atualizar animações", size = 32, iconSize = 15, onClick = { bridge?.requestAnimation() })
-		}
-		if (nodes.isEmpty()) {
-			EmptyHint("Nenhum AnimationPlayer ou AnimationTree na cena.")
-			return@Column
-		}
-		LazyColumn(Modifier.fillMaxSize()) {
-			items(nodes, key = { it.id }) { node ->
-				Column(Modifier.fillMaxWidth().background(GodotColors.base).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-						GodotIcon(if (node.kind == "tree") "AnimationTree" else "AnimationPlayer", Modifier.size(17.dp))
-						Column(Modifier.weight(1f)) {
-							GText(node.name, size = 13, weight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-							GText(node.path, color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
-						}
-						if (node.kind == "player") {
-							GIconButton("Play", "Reproduzir", size = 32, iconSize = 15, selected = node.current.isNotEmpty(), onClick = {
-								val target = node.current.ifEmpty { node.animations.firstOrNull()?.name.orEmpty() }
-								if (target.isNotEmpty()) bridge?.playAnimation(node.id, target)
-							})
-							GIconButton("Stop", "Parar", size = 32, iconSize = 15, onClick = { bridge?.stopAnimation(node.id) })
-						} else {
-							GChip(if (node.active) "Ativo" else "Inativo", selected = node.active, onClick = {
-								bridge?.setAnimationActive(node.id, !node.active)
-							})
-						}
-					}
-					if (node.animations.isEmpty()) {
-						GText("Sem animações.", color = GodotColors.textDim, size = 11)
-					} else {
-						node.animations.forEach { anim ->
-							Row(
-								Modifier.fillMaxWidth().background(GodotColors.input).padding(horizontal = 8.dp, vertical = 6.dp),
-								verticalAlignment = Alignment.CenterVertically,
-								horizontalArrangement = Arrangement.spacedBy(8.dp),
-							) {
-								GodotIcon("Animation", Modifier.size(13.dp))
-								GText(anim.name, Modifier.weight(1f), size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
-								GText("%.2fs · %d trilhas".format(anim.length, anim.tracks), color = GodotColors.textDim, size = 10)
-								GIconButton("Play", "Reproduzir ${anim.name}", size = 30, iconSize = 14, onClick = {
-									bridge?.playAnimation(node.id, anim.name)
-								})
-							}
-						}
 					}
 				}
 				GDivider()

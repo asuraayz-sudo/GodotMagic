@@ -101,6 +101,39 @@ data class AnimationNodeInfo(
 	val animations: List<AnimationEntry>,
 )
 
+data class AnimationKeyInfo(val time: Double, val transition: Double, val value: String)
+
+data class AnimationTrackInfo(
+	val index: Int,
+	val path: String,
+	val type: Int,
+	val typeName: String,
+	val enabled: Boolean,
+	val keys: List<AnimationKeyInfo>,
+)
+
+data class AnimationDetail(
+	val nodeId: String,
+	val name: String,
+	val path: String,
+	val animation: String,
+	val length: Double,
+	val step: Double,
+	val loop: Int,
+	val position: Double,
+	val playing: Boolean,
+	val speed: Double,
+	val tracks: List<AnimationTrackInfo>,
+)
+
+data class AnimationPlayback(
+	val nodeId: String,
+	val position: Double,
+	val playing: Boolean,
+	val current: String,
+	val speed: Double,
+)
+
 data class TileSourceInfo(val id: Int, val name: String, val texture: String, val tiles: Int)
 
 data class TileMapInfo(
@@ -268,6 +301,12 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var animationNodes by mutableStateOf<List<AnimationNodeInfo>>(emptyList())
 		private set
 
+	var animationDetail by mutableStateOf<AnimationDetail?>(null)
+		private set
+
+	var animationPlayback by mutableStateOf<AnimationPlayback?>(null)
+		private set
+
 	var tilemaps by mutableStateOf<List<TileMapInfo>>(emptyList())
 		private set
 
@@ -358,6 +397,44 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	fun stopAnimation(id: String) = send("animation_stop", "", mapOf("path" to id))
 
 	fun setAnimationActive(id: String, active: Boolean) = send("animation_active", active.toString(), mapOf("path" to id))
+
+	fun requestAnimationDetail(id: String, animation: String) =
+		send("animation_detail", animation, mapOf("path" to id))
+
+	fun requestAnimationPosition(id: String) = send("animation_position", "", mapOf("path" to id))
+
+	fun seekAnimation(id: String, animation: String, time: Double) =
+		send("animation_seek", time.toString(), mapOf("path" to id, "animation" to animation))
+
+	fun moveAnimationKey(id: String, animation: String, track: Int, key: Int, time: Double) = send(
+		"animation_key_move",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "key" to key.toString(), "time" to time.toString()),
+	)
+
+	fun insertAnimationKey(id: String, animation: String, track: Int, time: Double) = send(
+		"animation_key_insert",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "time" to time.toString()),
+	)
+
+	fun removeAnimationKey(id: String, animation: String, track: Int, key: Int) = send(
+		"animation_key_remove",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "key" to key.toString()),
+	)
+
+	fun setAnimationTrackEnabled(id: String, animation: String, track: Int, enabled: Boolean) = send(
+		"animation_track_enabled",
+		if (enabled) "true" else "false",
+		mapOf("path" to id, "animation" to animation, "track" to track.toString()),
+	)
+
+	fun setAnimationLoop(id: String, animation: String, loop: Int) = send(
+		"animation_loop",
+		loop.toString(),
+		mapOf("path" to id, "animation" to animation),
+	)
 
 	fun requestTilemap() = send("tilemap")
 
@@ -579,6 +656,45 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 						},
 					)
 				}
+			}
+			"animation_detail" -> {
+				animationDetail = AnimationDetail(
+					nodeId = json.optString("id"),
+					name = json.optString("name"),
+					path = json.optString("path"),
+					animation = json.optString("animation"),
+					length = json.optDouble("length"),
+					step = json.optDouble("step", 0.1),
+					loop = json.optInt("loop"),
+					position = json.optDouble("position"),
+					playing = json.optBoolean("playing"),
+					speed = json.optDouble("speed", 1.0),
+					tracks = json.optJSONArray("tracks").mapObjects { track ->
+						AnimationTrackInfo(
+							index = track.optInt("index"),
+							path = track.optString("path"),
+							type = track.optInt("type"),
+							typeName = track.optString("type_name"),
+							enabled = track.optBoolean("enabled", true),
+							keys = track.optJSONArray("keys").mapObjects { key ->
+								AnimationKeyInfo(
+									time = key.optDouble("time"),
+									transition = key.optDouble("transition", 1.0),
+									value = key.optString("value"),
+								)
+							},
+						)
+					},
+				)
+			}
+			"animation_position" -> {
+				animationPlayback = AnimationPlayback(
+					nodeId = json.optString("id"),
+					position = json.optDouble("position"),
+					playing = json.optBoolean("playing"),
+					current = json.optString("current"),
+					speed = json.optDouble("speed", 1.0),
+				)
 			}
 			"tilemap" -> {
 				tilemaps = json.optJSONArray("items").mapObjects { item ->

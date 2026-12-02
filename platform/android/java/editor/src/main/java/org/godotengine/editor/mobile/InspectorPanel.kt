@@ -367,6 +367,7 @@ private fun PropertyEditor(
 			}
 			"vector" -> {
 				val labels = listOf("X", "Y", "Z", "W")
+				val constructor = property.type.ifEmpty { property.value.substringBefore('(') }
 				var values by remember(property.name, property.value) {
 					mutableStateOf(property.components.ifEmpty { listOf(property.value) })
 				}
@@ -385,7 +386,7 @@ private fun PropertyEditor(
 								enabled = !readonly,
 								keyboardType = KeyboardType.Decimal,
 								modifier = Modifier.weight(1f),
-								onDone = { if (values.all { isFiniteNumber(it) }) send("(" + values.joinToString(", ") + ")") },
+								onDone = { if (values.all { isFiniteNumber(it) }) send(constructor + "(" + values.joinToString(", ") + ")") },
 							)
 						}
 					}
@@ -394,7 +395,7 @@ private fun PropertyEditor(
 					}
 					if (invalidIndex < 0 && values.joinToString(", ") != property.components.joinToString(", ")) {
 						GButton("Aplicar vetor", icon = "GuiChecked", selected = true, height = 32, onClick = {
-							send("(" + values.joinToString(", ") + ")")
+							send(constructor + "(" + values.joinToString(", ") + ")")
 						})
 					}
 				}
