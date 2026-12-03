@@ -48,4 +48,13 @@ object MobileUi {
 		params.topMargin = bounds.top
 		container.layoutParams = params
 	}
+
+	/** Oculta a superfície da engine quando o editor 2D em Compose está ativo. */
+	fun setEngineViewportVisible(activity: BaseGodotEditor, visible: Boolean) {
+		val container = activity.findViewById<FrameLayout>(R.id.godot_fragment_container) ?: return
+		val target = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
+		if (container.visibility != target) {
+			container.visibility = target
+		}
+	}
 }

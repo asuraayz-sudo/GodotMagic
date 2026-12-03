@@ -34,6 +34,7 @@ class EditorMobileBridge : public Node {
 	ObjectID inspect_node;
 
 	HashSet<uint64_t> sent_icons;
+	HashSet<uint64_t> sent_scene_textures;
 
 	void _hide_desktop_ui();
 	void _run_command(const Dictionary &p_command);
@@ -78,6 +79,9 @@ class EditorMobileBridge : public Node {
 	void _collect_dock_buttons(Node *p_node, Array &r_items);
 	void _send_project_settings();
 	void _send_project_setting(const String &p_name);
+	void _send_scene_2d();
+	String _scene_2d_texture(const Ref<Texture2D> &p_texture, Dictionary &r_item);
+	void _collect_scene_2d(Node *p_node, const List<Node *> &p_selection, Array &r_items);
 	void _hook_runtime_errors();
 	void _on_runtime_error(const String &p_message);
 

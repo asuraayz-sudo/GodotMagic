@@ -54,7 +54,10 @@
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/check_button.h"
+#include "scene/gui/color_rect.h"
+#include "scene/gui/control.h"
 #include "scene/gui/item_list.h"
+#include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/range.h"
 #include "scene/gui/spin_box.h"
@@ -66,6 +69,7 @@
 #include "scene/gui/panel_container.h"
 #include "scene/gui/popup.h"
 #include "scene/gui/popup_menu.h"
+#include "scene/main/canvas_item.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/2d/tile_set.h"
@@ -80,6 +84,7 @@
 #include "servers/audio/audio_server.h"
 
 static const int MAX_TREE_NODES = 1500;
+static const char *SETTING_USE_NATIVE_2D = "godot_magic/editor/use_native_2d_editor";
 
 static void _hide(Control *p_control) {
 	if (p_control && p_control->is_visible()) {
@@ -1879,6 +1884,212 @@ void EditorMobileBridge::_send_project_setting(const String &p_name) {
 	_emit_event(event);
 }
 
+String EditorMobileBridge::_scene_2d_texture(const Ref<Texture2D> &p_texture, Dictionary &r_item) {
+	if (p_texture.is_null()) {
+		return String();
+	}
+	const uint64_t id = (uint64_t)p_texture->get_instance_id();
+	const String key = "s2d_" + itos((int64_t)id);
+	r_item["texture"] = key;
+	if (sent_scene_textures.has(id)) {
+		return key;
+	}
+	Ref<Image> image = p_texture->get_image();
+	if (image.is_null() || image->is_empty()) {
+		return String();
+	}
+	image = image->duplicate();
+	if (image->is_compressed() && image->decompress() != OK) {
+		return String();
+	}
+	const int original_width = image->get_width();
+	const int original_height = image->get_height();
+	if (original_width > 256 || original_height > 256) {
+		const float factor = 256.0f / float(MAX(original_width, original_height));
+		image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)), Image::INTERPOLATE_NEAREST);
+	}
+	const Vector<uint8_t> png = image->save_png_to_buffer();
+	if (png.is_empty()) {
+		return String();
+	}
+	sent_scene_textures.insert(id);
+	r_item["png"] = CryptoCore::b64_encode_str(png.ptr(), png.size());
+	return key;
+}
+
+void EditorMobileBridge::_collect_scene_2d(Node *p_node, const List<Node *> &p_selection, Array &r_items) {
+	if (!p_node || r_items.size() >= 800) {
+		return;
+	}
+	CanvasItem *canvas_item = Object::cast_to<CanvasItem>(p_node);
+	if (canvas_item) {
+		Dictionary item;
+		item["id"] = _id_of(p_node);
+		item["name"] = String(p_node->get_name());
+		item["node_class"] = p_node->get_class();
+		item["selected"] = p_selection.find(p_node) != nullptr;
+		item["visible"] = canvas_item->is_visible_in_tree();
+		item["z_index"] = canvas_item->get_z_index();
+		item["modulate"] = "#" + canvas_item->get_modulate().to_html();
+		item["kind"] = "node2d";
+		item["width"] = 0.0;
+		item["height"] = 0.0;
+		item["offset_x"] = 0.0;
+		item["offset_y"] = 0.0;
+		item["centered"] = false;
+		item["hframes"] = 1;
+		item["vframes"] = 1;
+		item["frame"] = 0;
+		item["flip_h"] = false;
+		item["flip_v"] = false;
+		item["region_enabled"] = false;
+		item["src_x"] = 0.0;
+		item["src_y"] = 0.0;
+		item["src_w"] = 1.0;
+		item["src_h"] = 1.0;
+		item["text"] = "";
+		item["color"] = "#ffffffff";
+
+		const Transform2D xform = canvas_item->get_global_transform();
+		item["x"] = xform.get_origin().x;
+		item["y"] = xform.get_origin().y;
+		item["rotation"] = xform.get_rotation();
+		item["scale_x"] = xform.get_scale().x;
+		item["scale_y"] = xform.get_scale().y;
+
+		Ref<Texture2D> texture;
+		bool region_enabled = false;
+		Rect2 region;
+		int hframes = 1;
+		int vframes = 1;
+		int frame = 0;
+		bool flip_h = false;
+		bool flip_v = false;
+		bool centered = false;
+		Vector2 offset;
+		double width = 0.0;
+		double height = 0.0;
+		double src_x = 0.0;
+		double src_y = 0.0;
+		double src_w = 1.0;
+		double src_h = 1.0;
+
+		if (Sprite2D *sprite = Object::cast_to<Sprite2D>(p_node)) {
+			item["kind"] = "sprite2d";
+			texture = sprite->get_texture();
+			region_enabled = sprite->is_region_enabled();
+			region = sprite->get_region_rect();
+			hframes = MAX(1, sprite->get_hframes());
+			vframes = MAX(1, sprite->get_vframes());
+			frame = sprite->get_frame();
+			flip_h = sprite->is_flipped_h();
+			flip_v = sprite->is_flipped_v();
+			centered = sprite->is_centered();
+			offset = sprite->get_offset();
+		} else if (AnimatedSprite2D *sprite = Object::cast_to<AnimatedSprite2D>(p_node)) {
+			item["kind"] = "animated_sprite2d";
+			Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+			if (frames.is_valid()) {
+				const StringName animation = sprite->get_animation();
+				const int count = frames->get_frame_count(animation);
+				if (count > 0) {
+					texture = frames->get_frame_texture(animation, CLAMP(sprite->get_frame(), 0, count - 1));
+				}
+			}
+			flip_h = sprite->is_flipped_h();
+			flip_v = sprite->is_flipped_v();
+			centered = sprite->is_centered();
+			offset = sprite->get_offset();
+		} else if (TextureRect *rect = Object::cast_to<TextureRect>(p_node)) {
+			item["kind"] = "texture_rect";
+			texture = rect->get_texture();
+			flip_h = rect->is_flipped_h();
+			flip_v = rect->is_flipped_v();
+			width = rect->get_size().x;
+			height = rect->get_size().y;
+		} else if (ColorRect *color_rect = Object::cast_to<ColorRect>(p_node)) {
+			item["kind"] = "color_rect";
+			item["color"] = "#" + color_rect->get_color().to_html();
+			width = color_rect->get_size().x;
+			height = color_rect->get_size().y;
+		} else if (Label *label = Object::cast_to<Label>(p_node)) {
+			item["kind"] = "label";
+			item["text"] = label->get_text();
+			width = label->get_size().x;
+			height = label->get_size().y;
+		} else if (Button *button = Object::cast_to<Button>(p_node)) {
+			item["kind"] = "button";
+			item["text"] = button->get_text();
+			width = button->get_size().x;
+			height = button->get_size().y;
+		} else if (Control *control = Object::cast_to<Control>(p_node)) {
+			item["kind"] = "control";
+			width = control->get_size().x;
+			height = control->get_size().y;
+		}
+
+		if (texture.is_valid()) {
+			const int base_width = MAX(1, texture->get_width());
+			const int base_height = MAX(1, texture->get_height());
+			const double area_x = region_enabled ? region.position.x : 0.0;
+			const double area_y = region_enabled ? region.position.y : 0.0;
+			const double area_width = region_enabled ? region.size.x : double(base_width);
+			const double area_height = region_enabled ? region.size.y : double(base_height);
+			const double cell_width = area_width / double(hframes);
+			const double cell_height = area_height / double(vframes);
+			const int column = frame % hframes;
+			const int row = frame / hframes;
+			src_x = (area_x + column * cell_width) / double(base_width);
+			src_y = (area_y + row * cell_height) / double(base_height);
+			src_w = cell_width / double(base_width);
+			src_h = cell_height / double(base_height);
+			if (String(item["kind"]) != "texture_rect") {
+				width = cell_width;
+				height = cell_height;
+			}
+			_scene_2d_texture(texture, item);
+		}
+
+		item["width"] = width;
+		item["height"] = height;
+		item["offset_x"] = offset.x;
+		item["offset_y"] = offset.y;
+		item["centered"] = centered;
+		item["hframes"] = hframes;
+		item["vframes"] = vframes;
+		item["frame"] = frame;
+		item["flip_h"] = flip_h;
+		item["flip_v"] = flip_v;
+		item["region_enabled"] = region_enabled;
+		item["src_x"] = src_x;
+		item["src_y"] = src_y;
+		item["src_w"] = src_w;
+		item["src_h"] = src_h;
+		r_items.push_back(item);
+	}
+
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		if (r_items.size() >= 800) {
+			return;
+		}
+		_collect_scene_2d(p_node->get_child(i), p_selection, r_items);
+	}
+}
+
+void EditorMobileBridge::_send_scene_2d() {
+	Node *root = EditorNode::get_singleton()->get_edited_scene();
+	Array items;
+	if (root) {
+		const List<Node *> selection = EditorNode::get_singleton()->get_editor_selection()->get_full_selected_node_list();
+		_collect_scene_2d(root, selection, items);
+	}
+	Dictionary event;
+	event["type"] = "scene_2d";
+	event["scene"] = root ? root->get_scene_file_path() : String();
+	event["items"] = items;
+	_emit_event(event);
+}
+
 void EditorMobileBridge::_hook_runtime_errors() {
 	if (runtime_error_hooked) {
 		return;
@@ -1928,6 +2139,8 @@ String EditorMobileBridge::_state_signature() {
 	Window *dialog = _top_dialog();
 	String signature;
 	signature += plugin ? plugin->get_plugin_name() : String();
+	signature += "|";
+	signature += bool(ProjectSettings::get_singleton()->get_setting(String(SETTING_USE_NATIVE_2D), true)) ? "native" : "compose";
 	signature += "|";
 	signature += itos(data.get_edited_scene_count());
 	signature += "|";
@@ -2113,6 +2326,80 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_animation_position(path);
 	} else if (cmd == "node_preview") {
 		_send_node_preview(value);
+	} else if (cmd == "scene_2d") {
+		_send_scene_2d();
+	} else if (cmd == "node_2d_transform") {
+		Node *node = _find_node(value);
+		if (node) {
+			const String finalize = String(p_command.get("final", "false"));
+			const float x = String(p_command.get("x", "0")).to_float();
+			const float y = String(p_command.get("y", "0")).to_float();
+			const float rotation = String(p_command.get("rotation", "0")).to_float();
+			const float scale_x = String(p_command.get("scale_x", "1")).to_float();
+			const float scale_y = String(p_command.get("scale_y", "1")).to_float();
+			const float old_x = String(p_command.get("old_x", "0")).to_float();
+			const float old_y = String(p_command.get("old_y", "0")).to_float();
+			const float old_rotation = String(p_command.get("old_rotation", "0")).to_float();
+			const float old_scale_x = String(p_command.get("old_scale_x", "1")).to_float();
+			const float old_scale_y = String(p_command.get("old_scale_y", "1")).to_float();
+			bool has_position = false;
+			bool has_rotation = false;
+			bool has_scale = false;
+			node->get("position", &has_position);
+			node->get("rotation", &has_rotation);
+			node->get("scale", &has_scale);
+
+			// O editor Compose trabalha com transformações globais; as
+			// propriedades do nó são locais, então converte pelo pai.
+			CanvasItem *parent_item = Object::cast_to<CanvasItem>(node->get_parent());
+			const Transform2D parent_xform = parent_item ? parent_item->get_global_transform() : Transform2D();
+			const Transform2D parent_inverse = parent_xform.affine_inverse();
+
+			Transform2D global_xform;
+			global_xform.set_rotation(rotation);
+			global_xform.set_scale(Vector2(scale_x, scale_y));
+			global_xform.set_origin(Vector2(x, y));
+			const Transform2D local_xform = parent_inverse * global_xform;
+			const Vector2 local_position = local_xform.get_origin();
+			const real_t local_rotation = local_xform.get_rotation();
+			const Vector2 local_scale = local_xform.get_scale();
+
+			Transform2D old_global_xform;
+			old_global_xform.set_rotation(old_rotation);
+			old_global_xform.set_scale(Vector2(old_scale_x, old_scale_y));
+			old_global_xform.set_origin(Vector2(old_x, old_y));
+			const Transform2D old_local_xform = parent_inverse * old_global_xform;
+			const Vector2 old_local_position = old_local_xform.get_origin();
+			const real_t old_local_rotation = old_local_xform.get_rotation();
+			const Vector2 old_local_scale = old_local_xform.get_scale();
+
+			if (has_position) {
+				node->set("position", local_position);
+			}
+			if (has_rotation) {
+				node->set("rotation", local_rotation);
+			}
+			if (has_scale) {
+				node->set("scale", local_scale);
+			}
+			editor_interface->mark_scene_as_unsaved();
+			if (finalize == "true") {
+				undo_redo->create_action("Transformar nó 2D");
+				if (has_position) {
+					undo_redo->add_do_property(node, "position", local_position);
+					undo_redo->add_undo_property(node, "position", old_local_position);
+				}
+				if (has_rotation) {
+					undo_redo->add_do_property(node, "rotation", local_rotation);
+					undo_redo->add_undo_property(node, "rotation", old_local_rotation);
+				}
+				if (has_scale) {
+					undo_redo->add_do_property(node, "scale", local_scale);
+					undo_redo->add_undo_property(node, "scale", old_local_scale);
+				}
+				undo_redo->commit_action();
+			}
+		}
 	} else if (cmd == "animation_frames_info") {
 		_send_frame_info(value);
 	} else if (cmd == "animation_seek") {
@@ -3204,6 +3491,7 @@ String EditorMobileBridge::_build_state() {
 	state["playing"] = EditorInterface::get_singleton()->is_playing_scene();
 	EditorPlugin *plugin = EditorNode::get_editor_main_screen()->get_selected_plugin();
 	state["screen"] = plugin ? plugin->get_plugin_name() : String();
+	state["use_native_2d"] = bool(ProjectSettings::get_singleton()->get_setting(String(SETTING_USE_NATIVE_2D), true));
 
 	Window *dialog = _top_dialog();
 	state["dialog"] = dialog ? (dialog->get_title().is_empty() ? String("Godot") : dialog->atr(dialog->get_title())) : String();
@@ -3310,6 +3598,14 @@ void EditorMobileBridge::_notification(int p_what) {
 }
 
 EditorMobileBridge::EditorMobileBridge() {
+	ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings) {
+		if (!settings->has_setting(SETTING_USE_NATIVE_2D)) {
+			settings->set_setting(SETTING_USE_NATIVE_2D, true);
+		}
+		PropertyInfo info(Variant::BOOL, StringName(SETTING_USE_NATIVE_2D), PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_EDITOR);
+		settings->set_custom_property_info(info);
+	}
 	if (Engine::get_singleton()->has_singleton("GodotMagicBridge")) {
 		host = Engine::get_singleton()->get_singleton_object("GodotMagicBridge");
 		set_process(true);

@@ -62,6 +62,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	var showSettings by remember { mutableStateOf(false) }
 	var showScreen by remember { mutableStateOf(false) }
 	var showMcp by remember { mutableStateOf(false) }
+	var mode2d by remember { mutableStateOf(Editor2DMode.SELECT) }
 	val mcp = remember(bridge) { McpServer { bridge } }
 
 	LaunchedEffect(bridge) {
@@ -97,6 +98,14 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 	}
 	LaunchedEffect(state.nodes.map { it.type }.distinct()) {
 		bridge?.requestIcons(state.nodes.map { it.type }.distinct(), byClass = true)
+	}
+	val compose2d = state.ready && state.screen == "2D" && !state.useNative2D &&
+		state.panel.isEmpty() && state.dialog.isEmpty()
+	LaunchedEffect(compose2d) {
+		MobileUi.setEngineViewportVisible(activity, !compose2d)
+	}
+	DisposableEffect(Unit) {
+		onDispose { MobileUi.setEngineViewportVisible(activity, true) }
 	}
 
 	val openScript = scriptFile
@@ -154,7 +163,7 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 						if (state.panel.isNotEmpty() || state.dialog.isNotEmpty()) {
 							NativeHeader(state) { bridge?.send("close_native") }
 						} else if (tab == EditorTab.VIEW || wide) {
-							ToolRow(state, bridge)
+							ToolRow(state, bridge, compose2d, mode2d) { mode2d = it }
 						}
 						Box(
 							Modifier
@@ -166,6 +175,15 @@ fun EditorScreen(activity: BaseGodotEditor, bridge: MobileBridge?, onViewportBou
 								Box(Modifier.fillMaxSize().background(GodotColors.background), contentAlignment = Alignment.Center) {
 									GLoading("Abrindo o projeto…")
 								}
+							}
+							if (compose2d) {
+								Compose2DEditor(
+									scene = bridge?.scene2d,
+									selectedId = state.selected,
+									bridge = bridge,
+									mode = mode2d,
+									modifier = Modifier.fillMaxSize(),
+								)
 							}
 							if (state.ready && state.panel.isEmpty() && state.dialog.isEmpty()) {
 								ViewportHistoryOverlay(
@@ -386,7 +404,13 @@ private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
 }
 
 @Composable
-private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
+private fun ToolRow(
+	state: EditorState,
+	bridge: MobileBridge?,
+	compose2d: Boolean,
+	mode2d: Editor2DMode,
+	onMode2d: (Editor2DMode) -> Unit,
+) {
 	Row(
 		Modifier.fillMaxWidth().height(46.dp).background(GodotColors.base)
 			.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
@@ -400,42 +424,64 @@ private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
 			bridge?.send("screen", "3D")
 		})
 		GDivider(Modifier.height(26.dp), vertical = true)
-		state.toolbar.forEach { item ->
-			if (item.menu) {
+		if (compose2d) {
+			val tools = listOf(
+				Triple(Editor2DMode.SELECT, "ToolSelect", "Selecionar"),
+				Triple(Editor2DMode.MOVE, "ToolMove", "Mover"),
+				Triple(Editor2DMode.ROTATE, "ToolRotate", "Rotacionar"),
+				Triple(Editor2DMode.SCALE, "ToolScale", "Escalar"),
+				Triple(Editor2DMode.PAN, "ToolPan", "Mover a vista"),
+			)
+			tools.forEach { (tool, icon, label) ->
 				GIconButton(
-					name = item.icon.ifEmpty { "MenuButton" },
-					contentDescription = item.label,
+					name = icon,
+					contentDescription = label,
 					size = 36,
 					iconSize = 18,
-					selected = item.pressed,
-					enabled = !item.disabled,
-					onClick = { bridge?.send("menu", "button/${item.id}") },
-				)
-			} else if (item.icon.isEmpty()) {
-				GChip(
-					text = item.text.ifEmpty { item.label },
-					selected = item.pressed,
-					enabled = !item.disabled,
-					onClick = { bridge?.send("button", item.id) },
-				)
-			} else {
-				GIconButton(
-					name = item.icon,
-					contentDescription = item.label,
-					size = 36,
-					iconSize = 18,
-					selected = item.pressed,
-					enabled = !item.disabled,
-					onClick = { bridge?.send("button", item.id) },
+					selected = mode2d == tool,
+					onClick = { onMode2d(tool) },
 				)
 			}
-		}
-		if (state.toolbar.isNotEmpty()) {
 			GDivider(Modifier.height(26.dp), vertical = true)
+			GChip("Compose", selected = true, icon = "Node2D", onClick = {})
+		} else {
+			state.toolbar.forEach { item ->
+				if (item.menu) {
+					GIconButton(
+						name = item.icon.ifEmpty { "MenuButton" },
+						contentDescription = item.label,
+						size = 36,
+						iconSize = 18,
+						selected = item.pressed,
+						enabled = !item.disabled,
+						onClick = { bridge?.send("menu", "button/${item.id}") },
+					)
+				} else if (item.icon.isEmpty()) {
+					GChip(
+						text = item.text.ifEmpty { item.label },
+						selected = item.pressed,
+						enabled = !item.disabled,
+						onClick = { bridge?.send("button", item.id) },
+					)
+				} else {
+					GIconButton(
+						name = item.icon,
+						contentDescription = item.label,
+						size = 36,
+						iconSize = 18,
+						selected = item.pressed,
+						enabled = !item.disabled,
+						onClick = { bridge?.send("button", item.id) },
+					)
+				}
+			}
+			if (state.toolbar.isNotEmpty()) {
+				GDivider(Modifier.height(26.dp), vertical = true)
+			}
+			GIconButton("CenterView", "Centralizar seleção", size = 36, iconSize = 18, onClick = {
+				bridge?.send("focus", state.screen)
+			})
 		}
-		GIconButton("CenterView", "Centralizar seleção", size = 36, iconSize = 18, onClick = {
-			bridge?.send("focus", state.screen)
-		})
 	}
 	GDivider()
 }

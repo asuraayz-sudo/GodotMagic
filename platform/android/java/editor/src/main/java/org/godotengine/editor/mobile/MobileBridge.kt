@@ -174,6 +174,42 @@ data class NodePreview(
 	val modulate: String,
 )
 
+data class Scene2DNode(
+	val id: String,
+	val name: String,
+	val nodeClass: String,
+	val kind: String,
+	val x: Float,
+	val y: Float,
+	val rotation: Float,
+	val scaleX: Float,
+	val scaleY: Float,
+	val width: Float,
+	val height: Float,
+	val offsetX: Float,
+	val offsetY: Float,
+	val centered: Boolean,
+	val hframes: Int,
+	val vframes: Int,
+	val frame: Int,
+	val flipH: Boolean,
+	val flipV: Boolean,
+	val regionEnabled: Boolean,
+	val srcX: Float,
+	val srcY: Float,
+	val srcW: Float,
+	val srcH: Float,
+	val modulate: String,
+	val texture: String,
+	val text: String,
+	val color: String,
+	val zIndex: Int,
+	val visible: Boolean,
+	val selected: Boolean,
+)
+
+data class Scene2DState(val scene: String, val items: List<Scene2DNode>)
+
 data class TileSourceInfo(val id: Int, val name: String, val texture: String, val tiles: Int)
 
 data class TileMapInfo(
@@ -261,6 +297,7 @@ data class EditorState(
 	val name: String = "",
 	val playing: Boolean = false,
 	val screen: String = "2D",
+	val useNative2D: Boolean = true,
 	val dialog: String = "",
 	val panel: String = "",
 	val scene: String = "",
@@ -306,6 +343,12 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		private set
 
 	var nodePreview by mutableStateOf<NodePreview?>(null)
+		private set
+
+	var scene2d by mutableStateOf<Scene2DState?>(null)
+		private set
+
+	var scene2dVersion by mutableIntStateOf(0)
 		private set
 
 	var nodeFrameInfo by mutableStateOf<NodeFrameInfo?>(null)
@@ -564,6 +607,39 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	)
 
 	fun requestNodePreview(id: String) = send("node_preview", id)
+
+	fun requestScene2D() = send("scene_2d")
+
+	fun transformNode2D(
+		id: String,
+		x: Float,
+		y: Float,
+		rotation: Float,
+		scaleX: Float,
+		scaleY: Float,
+		final: Boolean = false,
+		oldX: Float = x,
+		oldY: Float = y,
+		oldRotation: Float = rotation,
+		oldScaleX: Float = scaleX,
+		oldScaleY: Float = scaleY,
+	) = send(
+		"node_2d_transform",
+		id,
+		mapOf(
+			"x" to x.toString(),
+			"y" to y.toString(),
+			"rotation" to rotation.toString(),
+			"scale_x" to scaleX.toString(),
+			"scale_y" to scaleY.toString(),
+			"final" to final.toString(),
+			"old_x" to oldX.toString(),
+			"old_y" to oldY.toString(),
+			"old_rotation" to oldRotation.toString(),
+			"old_scale_x" to oldScaleX.toString(),
+			"old_scale_y" to oldScaleY.toString(),
+		),
+	)
 
 	fun requestTilemap() = send("tilemap")
 
@@ -868,6 +944,56 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					modulate = json.optString("modulate", "#ffffffff"),
 				)
 			}
+			"scene_2d" -> {
+				scene2d = Scene2DState(
+					scene = json.optString("scene"),
+					items = json.optJSONArray("items").mapObjects { item ->
+						val key = item.optString("texture")
+						val png = item.optString("png")
+						if (key.isNotEmpty() && png.isNotEmpty()) {
+							runCatching {
+								val bytes = Base64.decode(png, Base64.DEFAULT)
+								val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
+								GodotIconStore.putImage(key, bitmap.asImageBitmap())
+							}
+						}
+						Scene2DNode(
+							id = item.optString("id"),
+							name = item.optString("name"),
+							nodeClass = item.optString("node_class"),
+							kind = item.optString("kind", "node2d"),
+							x = item.optDouble("x").toFloat(),
+							y = item.optDouble("y").toFloat(),
+							rotation = item.optDouble("rotation").toFloat(),
+							scaleX = item.optDouble("scale_x", 1.0).toFloat(),
+							scaleY = item.optDouble("scale_y", 1.0).toFloat(),
+							width = item.optDouble("width").toFloat(),
+							height = item.optDouble("height").toFloat(),
+							offsetX = item.optDouble("offset_x").toFloat(),
+							offsetY = item.optDouble("offset_y").toFloat(),
+							centered = item.optBoolean("centered"),
+							hframes = item.optInt("hframes", 1),
+							vframes = item.optInt("vframes", 1),
+							frame = item.optInt("frame"),
+							flipH = item.optBoolean("flip_h"),
+							flipV = item.optBoolean("flip_v"),
+							regionEnabled = item.optBoolean("region_enabled"),
+							srcX = item.optDouble("src_x").toFloat(),
+							srcY = item.optDouble("src_y").toFloat(),
+							srcW = item.optDouble("src_w", 1.0).toFloat(),
+							srcH = item.optDouble("src_h", 1.0).toFloat(),
+							modulate = item.optString("modulate", "#ffffffff"),
+							texture = key,
+							text = item.optString("text"),
+							color = item.optString("color", "#ffffffff"),
+							zIndex = item.optInt("z_index"),
+							visible = item.optBoolean("visible", true),
+							selected = item.optBoolean("selected"),
+						)
+					},
+				)
+				scene2dVersion++
+			}
 			"sprite_frames_info" -> {
 				nodeFrameInfo = NodeFrameInfo(
 					id = json.optString("id"),
@@ -1034,6 +1160,7 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		name = json.optString("name"),
 		playing = json.optBoolean("playing"),
 		screen = json.optString("screen").ifEmpty { "2D" },
+		useNative2D = json.optBoolean("use_native_2d", true),
 		dialog = json.optString("dialog"),
 		panel = json.optString("panel"),
 		scene = json.optString("scene"),
