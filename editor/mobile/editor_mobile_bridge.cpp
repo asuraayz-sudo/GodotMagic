@@ -80,6 +80,8 @@
 #include "servers/audio/audio_server.h"
 
 static const int MAX_TREE_NODES = 1500;
+static const char *SETTING_BETTER_2D = "godot_magic/editor/better_2d_editor";
+static const char *SETTING_OLD_NATIVE_2D = "godot_magic/editor/use_native_2d_editor";
 
 static void _hide(Control *p_control) {
 	if (p_control && p_control->is_visible()) {
@@ -3310,6 +3312,17 @@ void EditorMobileBridge::_notification(int p_what) {
 }
 
 EditorMobileBridge::EditorMobileBridge() {
+	ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings) {
+		if (settings->has_setting(SETTING_OLD_NATIVE_2D)) {
+			settings->clear(SETTING_OLD_NATIVE_2D);
+		}
+		if (!settings->has_setting(SETTING_BETTER_2D)) {
+			settings->set_setting(SETTING_BETTER_2D, false);
+		}
+		PropertyInfo info(Variant::BOOL, StringName(SETTING_BETTER_2D), PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_EDITOR);
+		settings->set_custom_property_info(info);
+	}
 	if (Engine::get_singleton()->has_singleton("GodotMagicBridge")) {
 		host = Engine::get_singleton()->get_singleton_object("GodotMagicBridge");
 		set_process(true);

@@ -27,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private const val BETTER_2D_SETTING = "godot_magic/editor/better_2d_editor"
+
 /** Configurações do projeto (ProjectSettings) inteiramente em Compose. */
 @Composable
 fun ProjectSettingsScreen(bridge: MobileBridge?, onClose: () -> Unit) {
@@ -35,7 +37,7 @@ fun ProjectSettingsScreen(bridge: MobileBridge?, onClose: () -> Unit) {
 	val settings = bridge?.projectSettings.orEmpty()
 	val filtered = settings
 		.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
-		.sortedBy { it.name }
+		.sortedWith(compareBy({ if (it.name == BETTER_2D_SETTING) 0 else 1 }, { it.name }))
 
 	BackHandler { onClose() }
 
@@ -84,10 +86,10 @@ private fun ProjectSettingRow(setting: ProjectSetting, bridge: MobileBridge?) {
 		verticalArrangement = Arrangement.spacedBy(5.dp),
 	) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			GodotIcon("Tools", Modifier.size(14.dp), 0.8f)
+			GodotIcon(if (setting.name == BETTER_2D_SETTING) "2D" else "Tools", Modifier.size(14.dp), 0.8f)
 			Column(Modifier.weight(1f)) {
 				GText(
-					setting.name.substringAfterLast('/'),
+					if (setting.name == BETTER_2D_SETTING) "Melhor editor 2d da godot" else setting.name.substringAfterLast('/'),
 					size = 12,
 					weight = FontWeight.SemiBold,
 					maxLines = 1,
@@ -107,12 +109,27 @@ private fun ProjectSettingRow(setting: ProjectSetting, bridge: MobileBridge?) {
 			}
 			GText(setting.type, color = GodotColors.textDisabled, size = 9)
 		}
+		if (setting.name == BETTER_2D_SETTING) {
+			GText(
+				"Arraste com um dedo para mover a vista e use dois dedos para dar zoom. Para selecionar e mover um nó, dê dois toques rápidos e arraste.",
+				color = GodotColors.textDim,
+				size = 10,
+			)
+		}
 		if (setting.kind == "bool") {
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				GCheckbox(checked = setting.value == "true", onChange = {
 					bridge?.setProjectSetting(setting.name, it.toString())
 				})
-				GText(if (setting.value == "true") "Ativado" else "Desativado", color = GodotColors.textDim, size = 11)
+				GText(
+					if (setting.name == BETTER_2D_SETTING) {
+						if (setting.value == "true") "Arrastar move a vista · dois toques movem nós" else "Comportamento padrão do editor"
+					} else {
+						if (setting.value == "true") "Ativado" else "Desativado"
+					},
+					color = GodotColors.textDim,
+					size = 11,
+				)
 			}
 		} else {
 			var text by remember(setting.name, setting.value) { mutableStateOf(setting.value) }

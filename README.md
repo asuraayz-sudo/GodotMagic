@@ -50,7 +50,7 @@ Este é um fork experimental, mantido de forma independente. Não é uma build o
 - **Arquivos do projeto.** Navegação por caminhos `res://`, criação de cena, script e pasta, renomeação, exclusão e reescaneamento do projeto.
 - **Editor GDScript.** Números de linha, destaque de sintaxe, autoindentação, desfazer/refazer, barra de ferramentas para inserir código, autocomplete alimentado pela engine e verificação de erros com lista de linha e coluna.
 - **Painéis.** Histórico, grupos, sinais, importação, saída, depurador, áudio, animação, TileMap, tema, SpriteFrames, shader, busca e painéis genéricos da engine, todos em Compose.
-- **Configurações do projeto.** A tela de Project Settings é nativa, com busca e edição de valores sem abrir a janela correspondente da engine.
+- **Configurações do projeto.** A tela de Project Settings é nativa, com busca e edição de valores sem abrir a janela correspondente da engine. A opção **Melhor editor 2d da godot** deixa o arrasto com um dedo mover a vista, o zoom com dois dedos mais estável e exige dois toques rápidos seguidos de arrasto para selecionar e mover nós.
 - **Teste do jogo.** O projeto roda em tela cheia, sem a interface do editor, com um botão flutuante para voltar.
 - **Servidor MCP local.** O editor inicia um endpoint JSON-RPC 2.0 em `http://127.0.0.1:8765/mcp` para consultar o estado do editor, manipular nós e propriedades, abrir e salvar cenas, buscar arquivos e ler ou gravar scripts.
 

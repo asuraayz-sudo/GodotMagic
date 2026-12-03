@@ -83,6 +83,16 @@
 constexpr real_t SCALE_HANDLE_DISTANCE = 25;
 constexpr real_t MOVE_HANDLE_DISTANCE = 25;
 
+static bool _better_2d_editor_enabled() {
+	return bool(ProjectSettings::get_singleton()->get_setting("godot_magic/editor/better_2d_editor", false));
+}
+
+static bool _is_touch_select_press(const Ref<InputEventMouseButton> &p_button) {
+	return p_button.is_valid() && p_button->get_button_index() == MouseButton::LEFT &&
+			p_button->is_pressed() && p_button->get_device() == InputEvent::DEVICE_ID_EMULATION &&
+			!p_button->is_double_click();
+}
+
 class SnapDialog : public ConfirmationDialog {
 	GDCLASS(SnapDialog, ConfirmationDialog);
 
@@ -1401,7 +1411,14 @@ bool CanvasItemEditor::_gui_input_rulers_and_guides(const Ref<InputEvent> &p_eve
 }
 
 bool CanvasItemEditor::_gui_input_zoom_or_pan(const Ref<InputEvent> &p_event, bool p_already_accepted) {
-	panner->set_force_drag(tool == TOOL_PAN);
+	bool force_pan = tool == TOOL_PAN;
+	if (!force_pan) {
+		Ref<InputEventMouseButton> mb = p_event;
+		// Com o editor 2D melhorado, um dedo sempre arrasta a vista. Para
+		// selecionar e mover um nó, use dois toques rápidos e arraste.
+		force_pan = _better_2d_touch_pans(mb);
+	}
+	panner->set_force_drag(force_pan);
 	bool panner_active = panner->gui_input(p_event, viewport->get_global_rect());
 	if (panner->is_panning() != pan_pressed) {
 		pan_pressed = panner->is_panning();
@@ -1660,6 +1677,11 @@ bool CanvasItemEditor::_gui_input_open_scene_on_double_click(const Ref<InputEven
 
 	// Open a sub-scene on double-click
 	if (b.is_valid() && b->get_button_index() == MouseButton::LEFT && b->is_pressed() && b->is_double_click() && tool == TOOL_SELECT) {
+		if (_better_2d_editor_enabled() && b->get_device() == InputEvent::DEVICE_ID_EMULATION) {
+			// Com o editor 2D melhorado, dois toques servem para selecionar e
+			// arrastar o nó, e não para abrir a subcena.
+			return false;
+		}
 		List<CanvasItem *> selection = _get_edited_canvas_items();
 		if (selection.size() == 1) {
 			CanvasItem *ci = selection.front()->get();
@@ -2417,6 +2439,10 @@ bool CanvasItemEditor::_gui_input_move(const Ref<InputEvent> &p_event) {
 	return (k.is_valid() && (k->get_keycode() == Key::UP || k->get_keycode() == Key::DOWN || k->get_keycode() == Key::LEFT || k->get_keycode() == Key::RIGHT)); // Accept the key event in any case
 }
 
+bool CanvasItemEditor::_better_2d_touch_pans(const Ref<InputEventMouseButton> &p_button) {
+	return _better_2d_editor_enabled() && tool == TOOL_SELECT && _is_touch_select_press(p_button);
+}
+
 bool CanvasItemEditor::_gui_input_select(const Ref<InputEvent> &p_event) {
 	Ref<InputEventMouseButton> b = p_event;
 	Ref<InputEventMouseMotion> m = p_event;
@@ -2554,8 +2580,21 @@ bool CanvasItemEditor::_gui_input_select(const Ref<InputEvent> &p_event) {
 				ci = selection[0].item;
 			}
 
+			const bool touch_select_pan = _better_2d_touch_pans(b);
+
 			// Shift also allows forcing box selection when item was clicked.
 			if (!ci || (b->is_shift_pressed() && b->is_pressed())) {
+				if (touch_select_pan) {
+					// Um toque simples no vazio apenas limpa a seleção e deixa
+					// o arrasto do dedo mover a vista.
+					if (!b->is_shift_pressed()) {
+						editor_selection->clear();
+						viewport->queue_redraw();
+						selected_from_canvas = true;
+					}
+					return true;
+				}
+
 				// Start a box selection.
 				if (!b->is_shift_pressed()) {
 					// Clear the selection if not additive.
@@ -2574,9 +2613,11 @@ bool CanvasItemEditor::_gui_input_select(const Ref<InputEvent> &p_event) {
 				bool still_selected = _select_click_on_item(ci, click, b->is_shift_pressed());
 				// Start dragging.
 				if (still_selected && (tool == TOOL_SELECT || tool == TOOL_MOVE) && b->is_pressed()) {
-					// Drag the node(s) if requested.
-					drag_start_origin = click;
-					drag_type = DRAG_QUEUED;
+					if (!touch_select_pan) {
+						// Drag the node(s) if requested.
+						drag_start_origin = click;
+						drag_type = DRAG_QUEUED;
+					}
 				} else if (!b->is_pressed()) {
 					_reset_drag();
 				}
