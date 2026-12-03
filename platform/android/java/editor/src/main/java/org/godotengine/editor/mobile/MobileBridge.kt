@@ -519,6 +519,12 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		mapOf("path" to id, "track" to track.toString()),
 	)
 
+	fun insertAnimationKeyValue(id: String, animation: String, track: Int, time: Double, value: String) = send(
+		"animation_key_insert_value",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "time" to time.toString(), "value" to value),
+	)
+
 	fun setAnimationKeyValue(id: String, animation: String, track: Int, key: Int, value: String) = send(
 		"animation_key_value",
 		animation,
@@ -541,16 +547,19 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		to: Int,
 		fps: Int,
 		loop: Boolean,
+		manual: Boolean = false,
 	) = send(
 		"animation_frames_build",
 		animation,
 		mapOf(
 			"path" to id,
+			"animation" to animation,
 			"node" to node,
 			"from" to from.toString(),
 			"to" to to.toString(),
 			"fps" to fps.toString(),
 			"loop" to loop.toString(),
+			"manual" to manual.toString(),
 		),
 	)
 

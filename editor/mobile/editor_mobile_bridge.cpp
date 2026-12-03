@@ -2215,9 +2215,55 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 						undo_redo->add_undo_method(anim.ptr(), "track_remove_key", track, index);
 					}
 					undo_redo->commit_action(false);
+					if (time > anim->get_length()) {
+						anim->set_length(time);
+					}
 					editor_interface->mark_scene_as_unsaved();
 					_send_animation_detail(path, anim_name);
 				}
+			}
+		}
+	} else if (cmd == "animation_key_insert_value") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const double time = String(p_command.get("time", "0")).to_float();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count()) {
+			const String text = String(p_command.get("value", ""));
+			Variant key_value = VariantUtilityFunctions::str_to_var(text);
+			if (key_value.get_type() == Variant::NIL && !text.strip_edges().is_empty()) {
+				key_value = text;
+			}
+			int existing = -1;
+			const int key_count = anim->track_get_key_count(track);
+			for (int i = 0; i < key_count; i++) {
+				if (Math::is_equal_approx(anim->track_get_key_time(track, i), time)) {
+					existing = i;
+					break;
+				}
+			}
+			Variant old_value;
+			real_t old_transition = 1.0f;
+			if (existing >= 0) {
+				old_value = anim->track_get_key_value(track, existing);
+				old_transition = anim->track_get_key_transition(track, existing);
+			}
+			const int index = anim->track_insert_key(track, MAX(time, 0.0), key_value);
+			if (index >= 0) {
+				undo_redo->create_action("Inserir frame manual");
+				undo_redo->add_do_method(anim.ptr(), "track_insert_key", track, MAX(time, 0.0), key_value);
+				if (existing >= 0) {
+					undo_redo->add_undo_method(anim.ptr(), "track_insert_key", track, MAX(time, 0.0), old_value, old_transition);
+				} else {
+					undo_redo->add_undo_method(anim.ptr(), "track_remove_key", track, index);
+				}
+				undo_redo->commit_action(false);
+				if (time > anim->get_length()) {
+					anim->set_length(time);
+				}
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_detail(path, anim_name);
 			}
 		}
 	} else if (cmd == "animation_key_remove") {
@@ -2428,7 +2474,7 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (!player) {
 			return;
 		}
-		String anim_name = String(p_command.get("animation", "")).strip_edges();
+		String anim_name = String(p_command.get("animation", value)).strip_edges();
 		if (anim_name.is_empty()) {
 			anim_name = "frames";
 		}
@@ -2494,6 +2540,10 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		}
 		const int fps = MAX(1, String(p_command.get("fps", "10")).to_int());
 		const bool loop = String(p_command.get("loop", "true")) == "true";
+		const bool manual = String(p_command.get("manual", "false")) == "true";
+		if (manual) {
+			to = from;
+		}
 		Node *anim_root = player->get_node_or_null(player->get_root_node());
 		if (!anim_root) {
 			anim_root = player;
@@ -2527,7 +2577,11 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			anim->track_insert_key(track, double(i) / double(fps), Variant(from + i));
 		}
 		anim->set_step(1.0 / double(fps));
-		anim->set_length(MAX(double(count) / double(fps), 0.01));
+		if (manual) {
+			anim->set_length(MAX(1.0, anim->get_length()));
+		} else {
+			anim->set_length(MAX(double(count) / double(fps), 0.01));
+		}
 		anim->set_loop_mode(loop ? Animation::LOOP_LINEAR : Animation::LOOP_NONE);
 		if (!player->is_playing()) {
 			player->set_current_animation(anim_name);

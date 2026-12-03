@@ -279,6 +279,9 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 					onEditKeyTransition = { track, key, transition ->
 						selectedAnimation?.let { bridge?.setAnimationKeyTransition(nodeId, it, track, key, transition) }
 					},
+					onInsertKeyValue = { track, time, value ->
+						selectedAnimation?.let { bridge?.insertAnimationKeyValue(nodeId, it, track, time, value) }
+					},
 				)
 			}
 		}
@@ -438,6 +441,7 @@ private fun SpriteFramesAnimationDialog(
 	var toText by remember { mutableStateOf("") }
 	var fpsText by remember { mutableStateOf("10") }
 	var loop by remember { mutableStateOf(true) }
+	var manual by remember { mutableStateOf(false) }
 	val info = bridge?.nodeFrameInfo?.takeIf { it.id == target?.id }
 
 	LaunchedEffect(target?.id) {
@@ -523,6 +527,7 @@ private fun SpriteFramesAnimationDialog(
 						value = toText,
 						onValueChange = { toText = it.filter { ch -> ch.isDigit() }.take(5) },
 						placeholder = if (total > 0) (total - 1).toString() else "0",
+						enabled = !manual,
 						keyboardType = KeyboardType.Number,
 						modifier = Modifier.fillMaxWidth(),
 					)
@@ -531,6 +536,17 @@ private fun SpriteFramesAnimationDialog(
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				GCheckbox(checked = loop, onChange = { loop = it })
 				GText("Repetir em loop", size = 12)
+			}
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GCheckbox(checked = manual, onChange = { manual = it })
+				Column(Modifier.weight(1f)) {
+					GText("Montar manualmente", size = 12)
+					GText(
+						"Cria só a trilha inicial. Depois use as ferramentas de frame na timeline.",
+						color = GodotColors.textDim,
+						size = 9,
+					)
+				}
 			}
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				Row(Modifier.weight(1f)) {}
@@ -550,7 +566,7 @@ private fun SpriteFramesAnimationDialog(
 							}
 							val fps = (fpsText.toIntOrNull() ?: 10).coerceIn(1, 60)
 							val name = animationName.trim().ifEmpty { "frames" }
-							bridge?.buildFrameAnimation(playerId, name, chosen.id, from, to, fps, loop)
+							bridge?.buildFrameAnimation(playerId, name, chosen.id, from, to, fps, loop, manual)
 							onCreated(name)
 						}
 					},
@@ -581,6 +597,7 @@ private fun AnimationTimeline(
 	onRemoveTrack: (Int) -> Unit,
 	onEditKeyValue: (Int, Int, String) -> Unit,
 	onEditKeyTransition: (Int, Int, Double) -> Unit,
+	onInsertKeyValue: (Int, Double, String) -> Unit,
 ) {
 	val tracks = detail?.tracks.orEmpty()
 	val length = (detail?.length ?: 1.0).coerceAtLeast(0.01)
@@ -603,11 +620,43 @@ private fun AnimationTimeline(
 	var editingKeyValue by remember { mutableStateOf(false) }
 	var editingKeyTransition by remember { mutableStateOf(false) }
 	var removingTrack by remember { mutableStateOf<Int?>(null) }
+	var pendingKeyTime by remember { mutableStateOf<Double?>(null) }
 
 	val pxPerSec = basePxPerSec * zoom
 	val position = playback?.takeIf { it.nodeId == detail?.nodeId }?.position ?: detail?.position ?: 0.0
 	val selectedTrackInfo = tracks.firstOrNull { it.index == selectedTrack }
 	val selectedKeyInfo = selectedTrackInfo?.keys?.getOrNull(selectedKey)
+	val frameTrack = selectedTrackInfo?.takeIf { it.path.substringAfter(':', "") == "frame" }
+	val frameTrackIndex = frameTrack?.index
+	var frameText by remember(detail?.nodeId, detail?.animation, frameTrackIndex) { mutableStateOf("0") }
+
+	LaunchedEffect(detail?.nodeId, detail?.animation, tracks.size) {
+		if (selectedTrack < 0 && tracks.size == 1) {
+			selectedTrack = tracks[0].index
+		}
+	}
+	LaunchedEffect(selectedKeyInfo?.value, frameTrackIndex) {
+		if (frameTrack != null) {
+			selectedKeyInfo?.let { frameText = it.value }
+		}
+	}
+	LaunchedEffect(frameTrackIndex, tracks) {
+		if (frameTrackIndex != null && selectedKeyInfo == null && frameText == "0") {
+			val last = tracks.firstOrNull { it.index == frameTrackIndex }?.keys?.lastOrNull()?.value
+			if (last != null) {
+				frameText = last
+			}
+		}
+	}
+	LaunchedEffect(tracks, pendingKeyTime) {
+		val wanted = pendingKeyTime ?: return@LaunchedEffect
+		val track = tracks.firstOrNull { it.index == selectedTrack } ?: return@LaunchedEffect
+		val nearest = track.keys.indices.minByOrNull { abs(track.keys[it].time - wanted) }
+		if (nearest != null && abs(track.keys[nearest].time - wanted) <= step * 0.51) {
+			selectedKey = nearest
+			pendingKeyTime = null
+		}
+	}
 
 	fun maxStart(): Double = (length - viewportWidth / pxPerSec).coerceAtLeast(0.0)
 
@@ -664,7 +713,11 @@ private fun AnimationTimeline(
 				size = 30,
 				iconSize = 15,
 				enabled = selectedTrack >= 0,
-				onClick = { onInsertKey(selectedTrack, snapTime(position)) },
+				onClick = {
+					val time = snapTime(position)
+					pendingKeyTime = time
+					onInsertKey(selectedTrack, time)
+				},
 			)
 			GIconButton(
 				"Remove",
@@ -711,6 +764,63 @@ private fun AnimationTimeline(
 					tint = GodotColors.danger,
 					onClick = { onRemoveKey(selectedTrack, selectedKey) },
 				)
+			}
+			GDivider()
+		}
+
+		if (frameTrackIndex != null) {
+			Row(
+				Modifier.fillMaxWidth().height(40.dp).background(GodotColors.surfaceLow)
+					.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText("Frame", color = GodotColors.accentBright, size = 11, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+				GButton(
+					"-",
+					modifier = Modifier.width(36.dp),
+					height = 30,
+					onClick = {
+						val value = ((frameText.toIntOrNull() ?: 0) - 1).coerceAtLeast(0)
+						frameText = value.toString()
+					},
+				)
+				GTextField(
+					value = frameText,
+					onValueChange = { frameText = it.filter { ch -> ch.isDigit() }.take(5) },
+					keyboardType = KeyboardType.Number,
+					modifier = Modifier.width(72.dp),
+				)
+				GButton(
+					"+",
+					modifier = Modifier.width(36.dp),
+					height = 30,
+					onClick = {
+						val value = (frameText.toIntOrNull() ?: 0) + 1
+						frameText = value.toString()
+					},
+				)
+				GButton(
+					"Inserir no cursor",
+					icon = "Add",
+					height = 30,
+					selected = true,
+					onClick = {
+						val time = snapTime(position)
+						pendingKeyTime = time
+						onInsertKeyValue(frameTrackIndex, time, frameText.ifBlank { "0" })
+					},
+				)
+				if (selectedKeyInfo != null) {
+					GButton(
+						"Aplicar na chave",
+						icon = "Edit",
+						height = 30,
+						onClick = {
+							onEditKeyValue(selectedTrack, selectedKey, frameText.ifBlank { "0" })
+						},
+					)
+				}
 			}
 			GDivider()
 		}
@@ -782,7 +892,12 @@ private fun AnimationTimeline(
 						.background(if (selected) GodotColors.accentDim.copy(alpha = 0.35f) else Color.Transparent),
 				) {
 					Row(
-						Modifier.width(animationTrackLabelWidth).fillMaxHeight().padding(start = 6.dp, end = 4.dp),
+						Modifier.width(animationTrackLabelWidth).fillMaxHeight()
+							.gClickable {
+								selectedTrack = track.index
+								selectedKey = -1
+							}
+							.padding(start = 6.dp, end = 4.dp),
 						verticalAlignment = Alignment.CenterVertically,
 						horizontalArrangement = Arrangement.spacedBy(4.dp),
 					) {
