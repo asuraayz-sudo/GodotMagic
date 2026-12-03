@@ -241,22 +241,23 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 				GDivider()
 			}
 
+			val nodeId = node.id
 			AnimationTimeline(
 				detail = detail,
 				playback = playback,
 				modifier = Modifier.weight(1f).fillMaxWidth(),
-				onSeek = { time -> selectedAnimation?.let { bridge?.seekAnimation(node.id, it, time) } },
+				onSeek = { time -> selectedAnimation?.let { bridge?.seekAnimation(nodeId, it, time) } },
 				onMoveKey = { track, key, time ->
-					selectedAnimation?.let { bridge?.moveAnimationKey(node.id, it, track, key, time) }
+					selectedAnimation?.let { bridge?.moveAnimationKey(nodeId, it, track, key, time) }
 				},
 				onInsertKey = { track, time ->
-					selectedAnimation?.let { bridge?.insertAnimationKey(node.id, it, track, time) }
+					selectedAnimation?.let { bridge?.insertAnimationKey(nodeId, it, track, time) }
 				},
 				onRemoveKey = { track, key ->
-					selectedAnimation?.let { bridge?.removeAnimationKey(node.id, it, track, key) }
+					selectedAnimation?.let { bridge?.removeAnimationKey(nodeId, it, track, key) }
 				},
 				onTrackEnabled = { track, enabled ->
-					selectedAnimation?.let { bridge?.setAnimationTrackEnabled(node.id, it, track, enabled) }
+					selectedAnimation?.let { bridge?.setAnimationTrackEnabled(nodeId, it, track, enabled) }
 				},
 			)
 		}
