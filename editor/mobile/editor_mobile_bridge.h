@@ -67,6 +67,7 @@ class EditorMobileBridge : public Node {
 	void _send_animation();
 	void _send_animation_detail(const String &p_id, const String &p_animation);
 	void _send_animation_position(const String &p_id);
+	void _send_node_preview(const String &p_id);
 	void _send_tilemap();
 	void _send_theme();
 	void _send_spriteframes();

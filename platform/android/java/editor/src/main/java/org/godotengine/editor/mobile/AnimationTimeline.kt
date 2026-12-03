@@ -63,8 +63,14 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 	val nodes = bridge?.animationNodes.orEmpty()
 	var selectedNodeId by remember { mutableStateOf<String?>(null) }
 	var selectedAnimation by remember { mutableStateOf<String?>(null) }
+	var showCreate by remember { mutableStateOf(false) }
+	var showDelete by remember { mutableStateOf(false) }
+	var editingLength by remember { mutableStateOf(false) }
+	var addingTrack by remember { mutableStateOf(false) }
 	val selectedNode = nodes.firstOrNull { it.id == selectedNodeId } ?: nodes.firstOrNull()
 	val animations = selectedNode?.animations.orEmpty()
+	val editorState = bridge?.state
+	val editorNode = editorState?.nodes?.firstOrNull { it.id == editorState.selected }
 
 	LaunchedEffect(nodes) {
 		if (selectedNodeId == null || nodes.none { it.id == selectedNodeId }) {
@@ -108,6 +114,12 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 
 	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
 		DockHeader("Animação", dock.icon, onClose) {
+			if (selectedNode?.kind == "player") {
+				GIconButton("Add", "Nova animação", size = 32, iconSize = 15, onClick = { showCreate = true })
+			}
+			if (selectedAnimation != null) {
+				GIconButton("Remove", "Excluir animação", size = 32, iconSize = 15, tint = GodotColors.danger, onClick = { showDelete = true })
+			}
 			GIconButton("Reload", "Atualizar animações", size = 32, iconSize = 15, onClick = { bridge?.requestAnimation() })
 		}
 		if (nodes.isEmpty()) {
@@ -122,13 +134,13 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(6.dp),
 			) {
-				nodes.forEach { node ->
+				nodes.forEach { item ->
 					GChip(
-						text = node.name,
-						selected = node.id == selectedNode?.id,
-						icon = if (node.kind == "tree") "AnimationTree" else "AnimationPlayer",
+						text = item.name,
+						selected = item.id == selectedNode?.id,
+						icon = if (item.kind == "tree") "AnimationTree" else "AnimationPlayer",
 						onClick = {
-							selectedNodeId = node.id
+							selectedNodeId = item.id
 							selectedAnimation = null
 						},
 					)
@@ -138,90 +150,234 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 		}
 
 		if (animations.isEmpty()) {
-			EmptyHint("Este nó não possui animações.")
-			return@Column
-		}
-
-		Row(
-			Modifier.fillMaxWidth().height(42.dp).background(GodotColors.base)
-				.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(6.dp),
-		) {
-			animations.forEach { animation ->
-				GChip(
-					text = animation.name,
-					selected = animation.name == selectedAnimation,
-					icon = "Animation",
-					onClick = { selectedAnimation = animation.name },
-				)
-			}
-		}
-		GDivider()
-
-		val node = selectedNode ?: return@Column
-		if (node != null) {
-			Row(
-				Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp),
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(4.dp),
+			Column(
+				Modifier.fillMaxWidth().padding(20.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+				verticalArrangement = Arrangement.spacedBy(12.dp),
 			) {
-				if (node.kind == "player") {
-					GIconButton(
-						name = if (playing) "Stop" else "Play",
-						contentDescription = if (playing) "Parar" else "Reproduzir",
-						size = 34,
-						iconSize = 17,
-						selected = playing,
-						enabled = selectedAnimation != null,
-						onClick = {
-							if (playing) {
-								bridge?.stopAnimation(node.id)
-							} else {
-								selectedAnimation?.let { bridge?.playAnimation(node.id, it) }
-							}
-						},
-					)
-				} else {
+				GText("Este nó ainda não possui animações.", color = GodotColors.textDim, size = 12)
+				if (selectedNode?.kind == "player") {
+					GButton("Criar animação…", icon = "Add", selected = true, onClick = { showCreate = true })
+				}
+			}
+		} else {
+			Row(
+				Modifier.fillMaxWidth().height(42.dp).background(GodotColors.base)
+					.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				animations.forEach { animation ->
 					GChip(
-						text = if (node.active) "Ativo" else "Inativo",
-						selected = node.active,
-						onClick = { bridge?.setAnimationActive(node.id, !node.active) },
+						text = animation.name,
+						selected = animation.name == selectedAnimation,
+						icon = "Animation",
+						onClick = { selectedAnimation = animation.name },
 					)
 				}
-				GText(formatAnimationTime(position), color = GodotColors.accentBright, size = 12, family = FontFamily.Monospace)
-				GText("/ ${formatAnimationTime(length)}", color = GodotColors.textDim, size = 10, family = FontFamily.Monospace)
-				Spacer(Modifier.weight(1f))
-				val loop = detail?.loop ?: animations.firstOrNull { it.name == selectedAnimation }?.loop ?: 0
-				GChip(
-					text = animationLoopLabel(loop),
-					selected = loop != 0,
-					enabled = selectedAnimation != null,
-					onClick = {
-						selectedAnimation?.let { bridge?.setAnimationLoop(node.id, it, (loop + 1) % 3) }
-					},
-				)
 			}
 			GDivider()
-		}
 
-		AnimationTimeline(
-			detail = detail,
-			playback = playback,
-			modifier = Modifier.weight(1f).fillMaxWidth(),
-			onSeek = { time -> selectedAnimation?.let { bridge?.seekAnimation(node.id, it, time) } },
-			onMoveKey = { track, key, time ->
-				selectedAnimation?.let { bridge?.moveAnimationKey(node.id, it, track, key, time) }
-			},
-			onInsertKey = { track, time ->
-				selectedAnimation?.let { bridge?.insertAnimationKey(node.id, it, track, time) }
-			},
-			onRemoveKey = { track, key ->
-				selectedAnimation?.let { bridge?.removeAnimationKey(node.id, it, track, key) }
-			},
-			onTrackEnabled = { track, enabled ->
-				selectedAnimation?.let { bridge?.setAnimationTrackEnabled(node.id, it, track, enabled) }
-			},
+			val node = selectedNode
+			if (node != null) {
+				Row(
+					Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow)
+						.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(4.dp),
+				) {
+					if (node.kind == "player") {
+						GIconButton(
+							name = if (playing) "Stop" else "Play",
+							contentDescription = if (playing) "Parar" else "Reproduzir",
+							size = 34,
+							iconSize = 17,
+							selected = playing,
+							enabled = selectedAnimation != null,
+							onClick = {
+								if (playing) {
+									bridge?.stopAnimation(node.id)
+								} else {
+									selectedAnimation?.let { bridge?.playAnimation(node.id, it) }
+								}
+							},
+						)
+					} else {
+						GChip(
+							text = if (node.active) "Ativo" else "Inativo",
+							selected = node.active,
+							onClick = { bridge?.setAnimationActive(node.id, !node.active) },
+						)
+					}
+					GText(formatAnimationTime(position), color = GodotColors.accentBright, size = 12, family = FontFamily.Monospace)
+					GText("/ ${formatAnimationTime(length)}", color = GodotColors.textDim, size = 10, family = FontFamily.Monospace)
+					Spacer(Modifier.weight(1f))
+					if (node.kind == "player") {
+						GIconButton(
+							"Add",
+							"Nova trilha",
+							size = 32,
+							iconSize = 15,
+							enabled = selectedAnimation != null,
+							onClick = { addingTrack = true },
+						)
+					}
+					GChip(
+						text = "Duração ${formatAnimationTime(length)}",
+						selected = false,
+						enabled = selectedAnimation != null,
+						onClick = { editingLength = true },
+					)
+					val loop = detail?.loop ?: animations.firstOrNull { it.name == selectedAnimation }?.loop ?: 0
+					GChip(
+						text = animationLoopLabel(loop),
+						selected = loop != 0,
+						enabled = selectedAnimation != null,
+						onClick = {
+							selectedAnimation?.let { bridge?.setAnimationLoop(node.id, it, (loop + 1) % 3) }
+						},
+					)
+				}
+				GDivider()
+			}
+
+			AnimationTimeline(
+				detail = detail,
+				playback = playback,
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+				onSeek = { time -> selectedAnimation?.let { bridge?.seekAnimation(node.id, it, time) } },
+				onMoveKey = { track, key, time ->
+					selectedAnimation?.let { bridge?.moveAnimationKey(node.id, it, track, key, time) }
+				},
+				onInsertKey = { track, time ->
+					selectedAnimation?.let { bridge?.insertAnimationKey(node.id, it, track, time) }
+				},
+				onRemoveKey = { track, key ->
+					selectedAnimation?.let { bridge?.removeAnimationKey(node.id, it, track, key) }
+				},
+				onTrackEnabled = { track, enabled ->
+					selectedAnimation?.let { bridge?.setAnimationTrackEnabled(node.id, it, track, enabled) }
+				},
+			)
+		}
+	}
+
+	if (showCreate) {
+		TextDialog(
+			title = "Nova animação",
+			label = "Nome da animação",
+			initial = "NovaAnimacao",
+			onDismiss = { showCreate = false },
+		) { name ->
+			showCreate = false
+			val node = selectedNode ?: return@TextDialog
+			bridge?.createAnimation(node.id, name.trim())
+			selectedAnimation = name.trim()
+		}
+	}
+	if (showDelete && selectedAnimation != null) {
+		ConfirmDialog(
+			"Excluir animação?",
+			"\"${selectedAnimation}\" será removida do AnimationPlayer.",
+			"Excluir",
+			onDismiss = { showDelete = false },
+		) {
+			showDelete = false
+			val node = selectedNode ?: return@ConfirmDialog
+			val animation = selectedAnimation ?: return@ConfirmDialog
+			bridge?.removeAnimation(node.id, animation)
+			selectedAnimation = null
+		}
+	}
+	if (editingLength && selectedAnimation != null) {
+		TextDialog(
+			title = "Duração da animação",
+			label = "Segundos",
+			initial = String.format(Locale.US, "%.2f", length.coerceAtLeast(0.01)),
+			onDismiss = { editingLength = false },
+		) { text ->
+			val value = text.trim().replace(',', '.').toDoubleOrNull()
+			if (value != null && value.isFinite() && value > 0.0) {
+				editingLength = false
+				val node = selectedNode ?: return@TextDialog
+				val animation = selectedAnimation ?: return@TextDialog
+				bridge?.setAnimationLength(node.id, animation, value)
+			}
+		}
+	}
+	if (addingTrack && selectedAnimation != null && selectedNode != null) {
+		AnimationTrackDialog(
+			nodes = editorState?.nodes.orEmpty(),
+			initialTarget = editorNode,
+			onDismiss = { addingTrack = false },
+		) { target, property ->
+			addingTrack = false
+			val animation = selectedAnimation ?: return@AnimationTrackDialog
+			bridge?.addAnimationTrack(selectedNode.id, animation, target.id, property, position)
+		}
+	}
+
+}
+
+private val animationTrackPresets = listOf("position", "rotation", "scale", "modulate", "visible")
+
+@Composable
+private fun AnimationTrackDialog(
+	nodes: List<SceneNode>,
+	initialTarget: SceneNode?,
+	onDismiss: () -> Unit,
+	onAdd: (SceneNode, String) -> Unit,
+) {
+	var target by remember(initialTarget?.id) { mutableStateOf(initialTarget) }
+	var property by remember { mutableStateOf("position") }
+	var picking by remember { mutableStateOf(false) }
+	GDialog("Nova trilha", onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			GText("Nó alvo", color = GodotColors.textDim, size = 11)
+			GButton(
+				text = target?.let { "${it.name}  ·  ${it.type}" } ?: "Escolher nó…",
+				icon = target?.type ?: "Node",
+				onClick = { picking = true },
+			)
+			GText("Propriedade animada", color = GodotColors.textDim, size = 11)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				animationTrackPresets.forEach { preset ->
+					GChip(
+						text = preset,
+						selected = property == preset,
+						onClick = { property = preset },
+					)
+				}
+			}
+			GTextField(
+				value = property,
+				onValueChange = { property = it },
+				placeholder = "position, modulate, visible…",
+				modifier = Modifier.fillMaxWidth(),
+			)
+			GText(
+				"A chave inicial é criada no cursor usando o valor atual do nó.",
+				color = GodotColors.textDim,
+				size = 10,
+			)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Criar trilha",
+					selected = true,
+					enabled = target != null && property.isNotBlank(),
+					onClick = { target?.let { onAdd(it, property.trim()) } },
+				)
+			}
+		}
+	}
+	if (picking) {
+		NodePickerDialog(
+			title = "Escolher nó da animação",
+			nodes = nodes,
+			onPick = { node -> target = node; picking = false },
+			onDismiss = { picking = false },
 		)
 	}
 }

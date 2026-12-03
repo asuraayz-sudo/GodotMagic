@@ -45,6 +45,7 @@
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/2d/animated_sprite_2d.h"
+#include "scene/2d/sprite_2d.h"
 #include "scene/2d/tile_map_layer.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/3d/visual_instance_3d.h"
@@ -57,6 +58,7 @@
 #include "scene/gui/line_edit.h"
 #include "scene/gui/range.h"
 #include "scene/gui/spin_box.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/gui/tree.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/menu_button.h"
@@ -68,6 +70,7 @@
 #include "scene/main/window.h"
 #include "scene/resources/2d/tile_set.h"
 #include "scene/resources/animation.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/shader.h"
@@ -1280,6 +1283,157 @@ void EditorMobileBridge::_send_animation_position(const String &p_id) {
 	_emit_event(event);
 }
 
+void EditorMobileBridge::_send_node_preview(const String &p_id) {
+	Node *node = _find_node(p_id);
+	if (!node) {
+		node = _selected_node();
+	}
+	if (!node) {
+		return;
+	}
+
+	Ref<Texture2D> texture;
+	String kind = "none";
+	bool region_enabled = false;
+	bool flip_h = false;
+	bool flip_v = false;
+	bool centered = true;
+	Rect2 region;
+	int hframes = 1;
+	int vframes = 1;
+	int frame = 0;
+	Vector2 offset;
+	Vector2 scale = Vector2(1, 1);
+	double rotation = 0.0;
+	Color modulate = Color(1, 1, 1, 1);
+
+	if (Sprite2D *sprite = Object::cast_to<Sprite2D>(node)) {
+		kind = "sprite2d";
+		texture = sprite->get_texture();
+		region_enabled = sprite->is_region_enabled();
+		region = sprite->get_region_rect();
+		flip_h = sprite->is_flipped_h();
+		flip_v = sprite->is_flipped_v();
+		centered = sprite->is_centered();
+		offset = sprite->get_offset();
+		hframes = sprite->get_hframes();
+		vframes = sprite->get_vframes();
+		frame = sprite->get_frame();
+		scale = sprite->get_scale();
+		rotation = sprite->get_rotation();
+		modulate = sprite->get_modulate();
+	} else if (AnimatedSprite2D *sprite = Object::cast_to<AnimatedSprite2D>(node)) {
+		kind = "animated_sprite2d";
+		Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+		if (frames.is_valid()) {
+			const StringName animation = sprite->get_animation();
+			const int count = frames->get_frame_count(animation);
+			if (count > 0) {
+				const int current = CLAMP(sprite->get_frame(), 0, count - 1);
+				texture = frames->get_frame_texture(animation, current);
+			}
+		}
+		flip_h = sprite->is_flipped_h();
+		flip_v = sprite->is_flipped_v();
+		centered = sprite->is_centered();
+		offset = sprite->get_offset();
+		scale = sprite->get_scale();
+		rotation = sprite->get_rotation();
+		modulate = sprite->get_modulate();
+	} else if (TextureRect *rect = Object::cast_to<TextureRect>(node)) {
+		kind = "texture_rect";
+		texture = rect->get_texture();
+		flip_h = rect->is_flipped_h();
+		flip_v = rect->is_flipped_v();
+		scale = rect->get_scale();
+		rotation = rect->get_rotation();
+		modulate = rect->get_modulate();
+	} else if (Sprite3D *sprite = Object::cast_to<Sprite3D>(node)) {
+		kind = "sprite3d";
+		texture = sprite->get_texture();
+		flip_h = sprite->is_flipped_h();
+		flip_v = sprite->is_flipped_v();
+		modulate = sprite->get_modulate();
+		bool valid = false;
+		const Variant scale_value = node->get("scale", &valid);
+		if (valid && scale_value.get_type() == Variant::VECTOR3) {
+			const Vector3 vector = scale_value;
+			scale = Vector2(vector.x, vector.y);
+		}
+		const Variant rotation_value = node->get("rotation", &valid);
+		if (valid && rotation_value.get_type() == Variant::VECTOR3) {
+			const Vector3 vector = rotation_value;
+			rotation = vector.y;
+		}
+	}
+
+	Dictionary event;
+	event["type"] = "node_preview";
+	event["id"] = _id_of(node);
+	event["node_class"] = node->get_class();
+	event["kind"] = kind;
+	event["has_texture"] = false;
+
+	if (texture.is_valid()) {
+		Ref<Image> image = texture->get_image();
+		if (AtlasTexture *atlas = Object::cast_to<AtlasTexture>(texture.ptr())) {
+			if (atlas->get_atlas().is_valid()) {
+				image = atlas->get_atlas()->get_image();
+				region = atlas->get_region();
+				region_enabled = true;
+			}
+		}
+		if (image.is_valid() && !image->is_empty()) {
+			image = image->duplicate();
+			if (image->is_compressed() && image->decompress() != OK) {
+				image = Ref<Image>();
+			}
+		}
+		if (image.is_valid() && !image->is_empty()) {
+			const int original_width = image->get_width();
+			const int original_height = image->get_height();
+			if (original_width > 512 || original_height > 512) {
+				const float factor = 512.0f / float(MAX(original_width, original_height));
+				image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)));
+			}
+			const int width = image->get_width();
+			const int height = image->get_height();
+			const Vector<uint8_t> png = image->save_png_to_buffer();
+			if (!png.is_empty()) {
+				const String key = "preview_" + _id_of(node) + "_" + itos(width) + "x" + itos(height);
+				event["has_texture"] = true;
+				event["key"] = key;
+				event["png"] = CryptoCore::b64_encode_str(png.ptr(), png.size());
+				event["width"] = width;
+				event["height"] = height;
+				if (region_enabled && original_width > 0 && original_height > 0) {
+					const float sx = float(width) / float(original_width);
+					const float sy = float(height) / float(original_height);
+					event["region_x"] = region.position.x * sx;
+					event["region_y"] = region.position.y * sy;
+					event["region_w"] = region.size.x * sx;
+					event["region_h"] = region.size.y * sy;
+				}
+			}
+		}
+	}
+
+	event["region_enabled"] = region_enabled;
+	event["hframes"] = hframes;
+	event["vframes"] = vframes;
+	event["frame"] = frame;
+	event["flip_h"] = flip_h;
+	event["flip_v"] = flip_v;
+	event["centered"] = centered;
+	event["offset_x"] = offset.x;
+	event["offset_y"] = offset.y;
+	event["scale_x"] = scale.x;
+	event["scale_y"] = scale.y;
+	event["rotation"] = rotation;
+	event["modulate"] = "#" + modulate.to_html();
+	_emit_event(event);
+}
+
 void EditorMobileBridge::_send_tilemap() {
 	Node *root = EditorNode::get_singleton()->get_edited_scene();
 	Array items;
@@ -1874,6 +2028,8 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_animation_detail(path, value);
 	} else if (cmd == "animation_position") {
 		_send_animation_position(path);
+	} else if (cmd == "node_preview") {
+		_send_node_preview(value);
 	} else if (cmd == "animation_seek") {
 		const String anim_name = p_command.get("animation", "");
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
@@ -2026,6 +2182,99 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			_send_animation_detail(path, anim_name);
 			_send_animation();
 		}
+	} else if (cmd == "animation_create") {
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		if (!player) {
+			return;
+		}
+		String anim_name = value.strip_edges();
+		if (anim_name.is_empty()) {
+			anim_name = "NovaAnimacao";
+		}
+		Ref<AnimationLibrary> library;
+		if (player->has_animation_library(StringName())) {
+			library = player->get_animation_library(StringName());
+		} else {
+			library.instantiate();
+			player->add_animation_library(StringName(), library);
+		}
+		if (library.is_null()) {
+			return;
+		}
+		const String base = anim_name;
+		int suffix = 2;
+		while (library->has_animation(anim_name)) {
+			anim_name = base + " " + itos(suffix++);
+		}
+		Ref<Animation> anim;
+		anim.instantiate();
+		anim->set_length(1.0);
+		if (library->add_animation(anim_name, anim) != OK) {
+			return;
+		}
+		editor_interface->mark_scene_as_unsaved();
+		_send_animation();
+		_send_animation_detail(path, anim_name);
+	} else if (cmd == "animation_remove") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		if (!mixer) {
+			return;
+		}
+		Ref<Animation> anim = mixer->get_animation(value);
+		if (anim.is_valid()) {
+			Ref<AnimationLibrary> library = mixer->get_animation_library(mixer->find_animation_library(anim));
+			if (library.is_valid()) {
+				library->remove_animation(value);
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation();
+			}
+		}
+	} else if (cmd == "animation_length") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid()) {
+			const double length = MAX(value.to_float(), 0.01);
+			anim->set_length(length);
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+			_send_animation();
+		}
+	} else if (cmd == "animation_track_add") {
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		Ref<Animation> anim = player ? player->get_animation(anim_name) : Ref<Animation>();
+		Node *target = _find_node(p_command.get("node", ""));
+		const String property = String(p_command.get("property", "")).strip_edges();
+		if (anim.is_null() || !target || property.is_empty()) {
+			return;
+		}
+		bool value_valid = false;
+		const Variant key_value = target->get(StringName(property), &value_valid);
+		if (!value_valid) {
+			return;
+		}
+		Node *anim_root = player->get_node_or_null(player->get_root_node());
+		if (!anim_root) {
+			anim_root = player;
+		}
+		String relative = ".";
+		if (anim_root && anim_root != target) {
+			relative = String(anim_root->get_path_to(target));
+		}
+		const double time = MAX(value.to_float(), 0.0);
+		const int track = anim->add_track(Animation::TYPE_VALUE);
+		if (track < 0) {
+			return;
+		}
+		anim->track_set_path(track, NodePath(relative + ":" + property));
+		anim->track_insert_key(track, time, key_value);
+		if (time > anim->get_length()) {
+			anim->set_length(time + 0.5);
+		}
+		editor_interface->mark_scene_as_unsaved();
+		_send_animation_detail(path, anim_name);
+		_send_animation();
 	} else if (cmd == "tilemap") {
 		_send_tilemap();
 	} else if (cmd == "theme") {
@@ -2278,6 +2527,30 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		undo_redo->add_undo_method(parent, "remove_child", node);
 		undo_redo->commit_action();
 		_select_node(node);
+	} else if (cmd == "instantiate_scene") {
+		if (!root || !value.begins_with("res://")) {
+			return;
+		}
+		Ref<PackedScene> packed = ResourceLoader::load(value);
+		if (packed.is_null()) {
+			return;
+		}
+		Node *instance = packed->instantiate();
+		if (!instance) {
+			return;
+		}
+		Node *parent = _selected_node() ? _selected_node() : root;
+		if (!parent) {
+			parent = root;
+		}
+		undo_redo->create_action("Instanciar cena");
+		undo_redo->add_do_method(parent, "add_child", instance, true);
+		undo_redo->add_do_method(instance, "set_owner", root);
+		undo_redo->add_do_reference(instance);
+		undo_redo->add_undo_method(parent, "remove_child", instance);
+		undo_redo->commit_action();
+		editor_interface->mark_scene_as_unsaved();
+		_select_node(instance);
 	} else if (cmd == "node_types") {
 		LocalVector<StringName> classes;
 		ClassDB::get_inheriters_from_class("Node", classes);
@@ -2508,9 +2781,10 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			_emit_event(event);
 		}
 	} else if (cmd == "write_file") {
+		const String code = String(p_command.get("code", ""));
 		Ref<FileAccess> file = FileAccess::open(value, FileAccess::WRITE);
 		if (file.is_valid()) {
-			file->store_string(String(p_command.get("code", "")));
+			file->store_string(code);
 			file->close();
 			EditorFileSystem::get_singleton()->update_file(value);
 			if (value.get_extension().to_lower() == "gd") {
@@ -2523,6 +2797,7 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			Dictionary event;
 			event["type"] = "file_written";
 			event["path"] = value;
+			event["text"] = code;
 			_emit_event(event);
 		}
 	} else if (cmd == "scripts") {

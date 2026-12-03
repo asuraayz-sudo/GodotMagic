@@ -134,6 +134,33 @@ data class AnimationPlayback(
 	val speed: Double,
 )
 
+data class NodePreview(
+	val id: String,
+	val nodeClass: String,
+	val kind: String,
+	val imageKey: String,
+	val hasTexture: Boolean,
+	val width: Int,
+	val height: Int,
+	val regionEnabled: Boolean,
+	val regionX: Float,
+	val regionY: Float,
+	val regionWidth: Float,
+	val regionHeight: Float,
+	val hframes: Int,
+	val vframes: Int,
+	val frame: Int,
+	val flipH: Boolean,
+	val flipV: Boolean,
+	val centered: Boolean,
+	val offsetX: Float,
+	val offsetY: Float,
+	val scaleX: Float,
+	val scaleY: Float,
+	val rotation: Float,
+	val modulate: String,
+)
+
 data class TileSourceInfo(val id: Int, val name: String, val texture: String, val tiles: Int)
 
 data class TileMapInfo(
@@ -260,6 +287,12 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		private set
 
 	var writtenVersion by mutableIntStateOf(0)
+		private set
+
+	var fileContentVersion by mutableIntStateOf(0)
+		private set
+
+	var nodePreview by mutableStateOf<NodePreview?>(null)
 		private set
 
 	var issues by mutableStateOf<Map<String, List<ScriptIssue>>>(emptyMap())
@@ -448,6 +481,24 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		mapOf("path" to id, "animation" to animation),
 	)
 
+	fun createAnimation(id: String, animation: String) = send("animation_create", animation, mapOf("path" to id))
+
+	fun removeAnimation(id: String, animation: String) = send("animation_remove", animation, mapOf("path" to id))
+
+	fun setAnimationLength(id: String, animation: String, length: Double) = send(
+		"animation_length",
+		length.toString(),
+		mapOf("path" to id, "animation" to animation),
+	)
+
+	fun addAnimationTrack(id: String, animation: String, node: String, property: String, time: Double) = send(
+		"animation_track_add",
+		time.toString(),
+		mapOf("path" to id, "animation" to animation, "node" to node, "property" to property),
+	)
+
+	fun requestNodePreview(id: String) = send("node_preview", id)
+
 	fun requestTilemap() = send("tilemap")
 
 	fun requestTheme() = send("theme")
@@ -554,8 +605,14 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 			}
 			"file_content" -> {
 				loadedFile = LoadedFile(json.optString("path"), json.optString("text"))
+				fileContentVersion++
 			}
 			"file_written" -> {
+				val path = json.optString("path")
+				val text = json.optString("text", "")
+				if (text.isNotEmpty() && loadedFile?.path == path) {
+					loadedFile = LoadedFile(path, text)
+				}
 				writtenVersion++
 			}
 			"scripts" -> {
@@ -706,6 +763,43 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					playing = json.optBoolean("playing"),
 					current = json.optString("current"),
 					speed = json.optDouble("speed", 1.0),
+				)
+			}
+			"node_preview" -> {
+				val key = json.optString("key")
+				val png = json.optString("png")
+				if (key.isNotEmpty() && png.isNotEmpty()) {
+					runCatching {
+						val bytes = Base64.decode(png, Base64.DEFAULT)
+						val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
+						GodotIconStore.putImage(key, bitmap.asImageBitmap())
+					}
+				}
+				nodePreview = NodePreview(
+					id = json.optString("id"),
+					nodeClass = json.optString("node_class"),
+					kind = json.optString("kind"),
+					imageKey = key,
+					hasTexture = json.optBoolean("has_texture"),
+					width = json.optInt("width"),
+					height = json.optInt("height"),
+					regionEnabled = json.optBoolean("region_enabled"),
+					regionX = json.optDouble("region_x").toFloat(),
+					regionY = json.optDouble("region_y").toFloat(),
+					regionWidth = json.optDouble("region_w").toFloat(),
+					regionHeight = json.optDouble("region_h").toFloat(),
+					hframes = json.optInt("hframes", 1),
+					vframes = json.optInt("vframes", 1),
+					frame = json.optInt("frame"),
+					flipH = json.optBoolean("flip_h"),
+					flipV = json.optBoolean("flip_v"),
+					centered = json.optBoolean("centered", true),
+					offsetX = json.optDouble("offset_x").toFloat(),
+					offsetY = json.optDouble("offset_y").toFloat(),
+					scaleX = json.optDouble("scale_x", 1.0).toFloat(),
+					scaleY = json.optDouble("scale_y", 1.0).toFloat(),
+					rotation = json.optDouble("rotation").toFloat(),
+					modulate = json.optString("modulate", "#ffffffff"),
 				)
 			}
 			"tilemap" -> {

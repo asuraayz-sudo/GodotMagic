@@ -1,5 +1,6 @@
 package org.godotengine.editor.mobile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,12 +28,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.min
 
 private fun prettyName(name: String): String =
 	name.replace('_', ' ').replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -116,6 +127,13 @@ fun InspectorPanel(state: EditorState, bridge: MobileBridge?) {
 		return
 	}
 
+	// A prévia acompanha as propriedades: cada alteração no inspetor pede uma
+	// nova imagem ao módulo C++ com a textura e as transformações atuais.
+	LaunchedEffect(state.selected, state.properties) {
+		bridge?.requestNodePreview(state.selected)
+	}
+	val preview = bridge?.nodePreview?.takeIf { it.id == state.selected }
+
 	Column(Modifier.fillMaxWidth()) {
 		Row(
 			Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -138,6 +156,9 @@ fun InspectorPanel(state: EditorState, bridge: MobileBridge?) {
 			GodotIcon(selected.type, Modifier.size(18.dp))
 		}
 		GDivider()
+		if (preview != null && preview.hasTexture) {
+			NodePreviewCard(preview)
+		}
 		GTextField(
 			value = query,
 			onValueChange = { query = it },
@@ -262,6 +283,99 @@ private fun InspectorHeader(text: String, category: Boolean) {
 		)
 	}
 	GDivider()
+}
+
+@Composable
+private fun NodePreviewCard(preview: NodePreview) {
+	val image = GodotIconStore.image(preview.imageKey)
+	val modulate = godotColor(preview.modulate, Color.White)
+	Column(Modifier.fillMaxWidth().background(GodotColors.surfaceLow)) {
+		Row(
+			Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			GodotIcon("Image", Modifier.size(14.dp))
+			GText("Prévia do nó", Modifier.weight(1f), size = 11, weight = FontWeight.SemiBold)
+			GText("${preview.width}×${preview.height}", color = GodotColors.textDim, size = 9)
+		}
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.height(190.dp)
+				.clipToBounds()
+				.background(GodotColors.input),
+		) {
+			Canvas(Modifier.fillMaxWidth().height(190.dp)) {
+				val cell = 12.dp.toPx()
+				var row = 0
+				var y = 0f
+				while (y < size.height) {
+					var column = 0
+					var x = 0f
+					while (x < size.width) {
+						drawRect(
+							if ((row + column) % 2 == 0) Color(0xFF2A2A2A) else Color(0xFF232323),
+							topLeft = Offset(x, y),
+							size = androidx.compose.ui.geometry.Size(cell, cell),
+						)
+						x += cell
+						column++
+					}
+					y += cell
+					row++
+				}
+				if (image == null || preview.width <= 0 || preview.height <= 0) {
+					return@Canvas
+				}
+				val imageWidth = preview.width.toFloat()
+				val imageHeight = preview.height.toFloat()
+				var srcX = 0f
+				var srcY = 0f
+				var srcWidth = imageWidth
+				var srcHeight = imageHeight
+				if (preview.regionEnabled && preview.regionWidth > 0f && preview.regionHeight > 0f) {
+					srcX = preview.regionX.coerceIn(0f, imageWidth - 1f)
+					srcY = preview.regionY.coerceIn(0f, imageHeight - 1f)
+					srcWidth = preview.regionWidth.coerceIn(1f, imageWidth - srcX)
+					srcHeight = preview.regionHeight.coerceIn(1f, imageHeight - srcY)
+				} else if (preview.hframes > 1 || preview.vframes > 1) {
+					val columns = preview.hframes.coerceAtLeast(1)
+					val rows = preview.vframes.coerceAtLeast(1)
+					val frameWidth = imageWidth / columns
+					val frameHeight = imageHeight / rows
+					val index = preview.frame.coerceIn(0, columns * rows - 1)
+					srcX = (index % columns) * frameWidth
+					srcY = (index / columns) * frameHeight
+					srcWidth = frameWidth
+					srcHeight = frameHeight
+				}
+				val fit = min((size.width * 0.8f) / srcWidth, (size.height * 0.8f) / srcHeight)
+				val drawWidth = srcWidth * fit
+				val drawHeight = srcHeight * fit
+				val scaleX = (if (preview.scaleX == 0f) 1f else preview.scaleX) * (if (preview.flipH) -1f else 1f)
+				val scaleY = (if (preview.scaleY == 0f) 1f else preview.scaleY) * (if (preview.flipV) -1f else 1f)
+				withTransform({
+					translate(size.width / 2f, size.height / 2f)
+					rotate(preview.rotation * 180f / PI.toFloat(), pivot = Offset.Zero)
+					scale(scaleX, scaleY, pivot = Offset.Zero)
+					translate(preview.offsetX * fit, preview.offsetY * fit)
+				}) {
+					val left = if (preview.centered) -drawWidth / 2f else 0f
+					val top = if (preview.centered) -drawHeight / 2f else 0f
+					drawImage(
+						image = image,
+						srcOffset = IntOffset(srcX.toInt(), srcY.toInt()),
+						srcSize = IntSize(srcWidth.toInt().coerceAtLeast(1), srcHeight.toInt().coerceAtLeast(1)),
+						dstOffset = IntOffset(left.toInt(), top.toInt()),
+						dstSize = IntSize(drawWidth.toInt().coerceAtLeast(1), drawHeight.toInt().coerceAtLeast(1)),
+						colorFilter = if (modulate != Color.White) ColorFilter.tint(modulate, BlendMode.Modulate) else null,
+					)
+				}
+			}
+		}
+		GDivider()
+	}
 }
 
 @Composable

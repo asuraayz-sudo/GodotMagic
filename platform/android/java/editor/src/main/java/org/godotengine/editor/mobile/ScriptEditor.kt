@@ -261,6 +261,9 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 	var value by remember(res) { mutableStateOf(TextFieldValue("")) }
 	var original by remember(res) { mutableStateOf("") }
 	var loaded by remember(res) { mutableStateOf(false) }
+	// Só aceita um conteúdo que tenha sido lido depois que esta tela foi aberta.
+	// Isso evita que o texto antigo (em cache) reapareça ao reabrir um script salvo.
+	val readBaseline = remember(res) { bridge?.fileContentVersion ?: 0 }
 	var pendingSuggest by remember { mutableStateOf(false) }
 	var suggestions by remember { mutableStateOf<List<CompletionOption>>(emptyList()) }
 	var fallback by remember { mutableStateOf<List<CompletionOption>>(emptyList()) }
@@ -381,8 +384,9 @@ fun ScriptScreen(file: File, project: String, bridge: MobileBridge?, onClose: ()
 
 	LaunchedEffect(res) { bridge?.readFile(res) }
 	val loadedFile = bridge?.loadedFile
-	LaunchedEffect(loadedFile) {
-		if (loadedFile != null && loadedFile.path == res && !loaded) {
+	val loadedVersion = bridge?.fileContentVersion ?: 0
+	LaunchedEffect(loadedFile, loadedVersion, res) {
+		if (loadedFile != null && loadedFile.path == res && !loaded && loadedVersion > readBaseline) {
 			original = loadedFile.text
 			value = TextFieldValue(loadedFile.text)
 			undoStack = emptyList()

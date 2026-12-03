@@ -76,6 +76,7 @@ fun ScenePanel(state: EditorState, bridge: MobileBridge?, onInspect: () -> Unit)
 	var renaming by remember { mutableStateOf(false) }
 	var actionsOpen by remember { mutableStateOf(false) }
 	var attaching by remember { mutableStateOf(false) }
+	var instantiating by remember { mutableStateOf(false) }
 	var multi by remember { mutableStateOf(false) }
 	var collapsed by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -167,13 +168,24 @@ fun ScenePanel(state: EditorState, bridge: MobileBridge?, onInspect: () -> Unit)
 			onPick = { path -> attaching = false; bridge?.send("attach_script", path) },
 		)
 	}
+	if (instantiating) {
+		ScenePickerDialog(
+			project = state.project,
+			onDismiss = { instantiating = false },
+			onPick = { path -> instantiating = false; bridge?.send("instantiate_scene", path) },
+		)
+	}
 	if (actionsOpen) {
 		SceneActionsDialog(
 			enabled = state.selected.isNotEmpty(),
 			onDismiss = { actionsOpen = false },
 			onAction = { id ->
 				actionsOpen = false
-				if (id == "attach_script") attaching = true else bridge?.send("tree_tool", id)
+				when (id) {
+					"attach_script" -> attaching = true
+					"instantiate" -> instantiating = true
+					else -> bridge?.send("tree_tool", id)
+				}
 			},
 		)
 	}
@@ -321,6 +333,50 @@ private fun AttachScriptDialog(project: String, onDismiss: () -> Unit, onPick: (
 						) {
 							GodotIcon("Script", Modifier.size(16.dp))
 							GText(path.removePrefix("res://"), size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun ScenePickerDialog(project: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+	val scenes = remember(project) {
+		val root = File(project)
+		if (!root.isDirectory) emptyList() else root.walkTopDown()
+			.onEnter { it.name != ".godot" && !it.name.startsWith(".") }
+			.filter { it.isFile && it.extension.lowercase() in setOf("tscn", "scn") }
+			.map { GodotAssets.resPath(project, it) }
+			.sorted()
+			.toList()
+	}
+	var query by remember { mutableStateOf("") }
+	val matches = scenes.filter { it.contains(query, ignoreCase = true) }
+	GDialog("Instanciar cena", onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			GText(
+				"A cena escolhida será instanciada como filha do nó selecionado.",
+				color = GodotColors.textDim,
+				size = 11,
+			)
+			GTextField(query, { query = it }, placeholder = "Buscar cena…", modifier = Modifier.fillMaxWidth())
+			if (matches.isEmpty()) {
+				GText("Nenhuma cena .tscn ou .scn encontrada.", color = GodotColors.textDim, size = 12, modifier = Modifier.padding(8.dp))
+			} else {
+				LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).background(GodotColors.input)) {
+					items(matches) { path ->
+						Row(
+							Modifier.fillMaxWidth().gClickable { onPick(path) }.padding(horizontal = 10.dp, vertical = 10.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(10.dp),
+						) {
+							GodotIcon("PackedScene", Modifier.size(16.dp))
+							Column(Modifier.weight(1f)) {
+								GText(path.substringAfterLast('/'), size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+								GText(path.removePrefix("res://"), color = GodotColors.textDim, size = 9, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							}
 						}
 					}
 				}
