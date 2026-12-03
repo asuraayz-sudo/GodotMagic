@@ -134,6 +134,19 @@ data class AnimationPlayback(
 	val speed: Double,
 )
 
+data class FrameAnimationInfo(val name: String, val frames: Int, val speed: Double)
+
+data class NodeFrameInfo(
+	val id: String,
+	val kind: String,
+	val hframes: Int,
+	val vframes: Int,
+	val totalFrames: Int,
+	val frame: Int,
+	val animation: String,
+	val animations: List<FrameAnimationInfo>,
+)
+
 data class NodePreview(
 	val id: String,
 	val nodeClass: String,
@@ -293,6 +306,9 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		private set
 
 	var nodePreview by mutableStateOf<NodePreview?>(null)
+		private set
+
+	var nodeFrameInfo by mutableStateOf<NodeFrameInfo?>(null)
 		private set
 
 	var issues by mutableStateOf<Map<String, List<ScriptIssue>>>(emptyMap())
@@ -495,6 +511,47 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		"animation_track_add",
 		time.toString(),
 		mapOf("path" to id, "animation" to animation, "node" to node, "property" to property),
+	)
+
+	fun removeAnimationTrack(id: String, animation: String, track: Int) = send(
+		"animation_track_remove",
+		animation,
+		mapOf("path" to id, "track" to track.toString()),
+	)
+
+	fun setAnimationKeyValue(id: String, animation: String, track: Int, key: Int, value: String) = send(
+		"animation_key_value",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "key" to key.toString(), "value" to value),
+	)
+
+	fun setAnimationKeyTransition(id: String, animation: String, track: Int, key: Int, transition: Double) = send(
+		"animation_key_transition",
+		animation,
+		mapOf("path" to id, "track" to track.toString(), "key" to key.toString(), "transition" to transition.toString()),
+	)
+
+	fun requestFrameInfo(id: String) = send("animation_frames_info", id)
+
+	fun buildFrameAnimation(
+		id: String,
+		animation: String,
+		node: String,
+		from: Int,
+		to: Int,
+		fps: Int,
+		loop: Boolean,
+	) = send(
+		"animation_frames_build",
+		animation,
+		mapOf(
+			"path" to id,
+			"node" to node,
+			"from" to from.toString(),
+			"to" to to.toString(),
+			"fps" to fps.toString(),
+			"loop" to loop.toString(),
+		),
 	)
 
 	fun requestNodePreview(id: String) = send("node_preview", id)
@@ -800,6 +857,24 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					scaleY = json.optDouble("scale_y", 1.0).toFloat(),
 					rotation = json.optDouble("rotation").toFloat(),
 					modulate = json.optString("modulate", "#ffffffff"),
+				)
+			}
+			"sprite_frames_info" -> {
+				nodeFrameInfo = NodeFrameInfo(
+					id = json.optString("id"),
+					kind = json.optString("kind", "none"),
+					hframes = json.optInt("hframes", 1),
+					vframes = json.optInt("vframes", 1),
+					totalFrames = json.optInt("total_frames"),
+					frame = json.optInt("frame"),
+					animation = json.optString("animation"),
+					animations = json.optJSONArray("animations").mapObjects { anim ->
+						FrameAnimationInfo(
+							name = anim.optString("name"),
+							frames = anim.optInt("frames"),
+							speed = anim.optDouble("speed", 5.0),
+						)
+					},
 				)
 			}
 			"tilemap" -> {

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 private val animationPlayhead = Color(0xFFFF5C5C)
-private val animationTrackLabelWidth = 150.dp
+private val animationTrackLabelWidth = 172.dp
 private val animationTrackHeight = 38.dp
 
 @Composable
@@ -67,6 +68,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 	var showDelete by remember { mutableStateOf(false) }
 	var editingLength by remember { mutableStateOf(false) }
 	var addingTrack by remember { mutableStateOf(false) }
+	var showFrames by remember { mutableStateOf(false) }
 	val selectedNode = nodes.firstOrNull { it.id == selectedNodeId } ?: nodes.firstOrNull()
 	val animations = selectedNode?.animations.orEmpty()
 	val editorState = bridge?.state
@@ -158,6 +160,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 				GText("Este nó ainda não possui animações.", color = GodotColors.textDim, size = 12)
 				if (selectedNode?.kind == "player") {
 					GButton("Criar animação…", icon = "Add", selected = true, onClick = { showCreate = true })
+					GButton("Criar por frames de sprite…", icon = "Sprite2D", onClick = { showFrames = true })
 				}
 			}
 		} else {
@@ -237,6 +240,13 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 							selectedAnimation?.let { bridge?.setAnimationLoop(node.id, it, (loop + 1) % 3) }
 						},
 					)
+					GButton(
+						"Frames",
+						icon = "Sprite2D",
+						height = 30,
+						selected = true,
+						onClick = { showFrames = true },
+					)
 				}
 				GDivider()
 			}
@@ -259,6 +269,15 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 					},
 					onTrackEnabled = { track, enabled ->
 						selectedAnimation?.let { bridge?.setAnimationTrackEnabled(nodeId, it, track, enabled) }
+					},
+					onRemoveTrack = { track ->
+						selectedAnimation?.let { bridge?.removeAnimationTrack(nodeId, it, track) }
+					},
+					onEditKeyValue = { track, key, value ->
+						selectedAnimation?.let { bridge?.setAnimationKeyValue(nodeId, it, track, key, value) }
+					},
+					onEditKeyTransition = { track, key, transition ->
+						selectedAnimation?.let { bridge?.setAnimationKeyTransition(nodeId, it, track, key, transition) }
 					},
 				)
 			}
@@ -319,10 +338,25 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 			bridge?.addAnimationTrack(selectedNode.id, animation, target.id, property, position)
 		}
 	}
+	val framePlayer = selectedNode
+	if (showFrames && framePlayer != null && framePlayer.kind == "player") {
+		SpriteFramesAnimationDialog(
+			playerId = framePlayer.id,
+			animation = selectedAnimation,
+			nodes = editorState?.nodes.orEmpty(),
+			initialTarget = editorNode,
+			bridge = bridge,
+			onDismiss = { showFrames = false },
+			onCreated = { name ->
+				selectedAnimation = name
+				showFrames = false
+			},
+		)
+	}
 
 }
 
-private val animationTrackPresets = listOf("position", "rotation", "scale", "modulate", "visible")
+private val animationTrackPresets = listOf("frame", "position", "rotation", "scale", "modulate", "self_modulate", "visible", "z_index")
 
 @Composable
 private fun AnimationTrackDialog(
@@ -386,6 +420,155 @@ private fun AnimationTrackDialog(
 }
 
 @Composable
+private fun SpriteFramesAnimationDialog(
+	playerId: String,
+	animation: String?,
+	nodes: List<SceneNode>,
+	initialTarget: SceneNode?,
+	bridge: MobileBridge?,
+	onDismiss: () -> Unit,
+	onCreated: (String) -> Unit,
+) {
+	var target by remember(initialTarget?.id) {
+		mutableStateOf(initialTarget?.takeIf { it.type.contains("Sprite", ignoreCase = true) })
+	}
+	var picking by remember { mutableStateOf(false) }
+	var animationName by remember(animation) { mutableStateOf(animation ?: "frames") }
+	var fromText by remember { mutableStateOf("0") }
+	var toText by remember { mutableStateOf("") }
+	var fpsText by remember { mutableStateOf("10") }
+	var loop by remember { mutableStateOf(true) }
+	val info = bridge?.nodeFrameInfo?.takeIf { it.id == target?.id }
+
+	LaunchedEffect(target?.id) {
+		target?.let { bridge?.requestFrameInfo(it.id) }
+	}
+	LaunchedEffect(info?.id, info?.totalFrames) {
+		val total = info?.totalFrames ?: 0
+		if (total > 0) {
+			val from = fromText.toIntOrNull() ?: 0
+			val to = toText.toIntOrNull()
+			if (to == null || to >= total) {
+				toText = (total - 1).toString()
+			}
+			if (from >= total) {
+				fromText = "0"
+			}
+		}
+	}
+
+	val total = info?.totalFrames ?: 0
+	val kind = info?.kind ?: "none"
+	val supported = kind == "sprite2d" || kind == "sprite3d" || kind == "animated_sprite2d" || kind == "animated_sprite3d"
+
+	GDialog("Animação por frames", onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			GText(
+				"Gera uma trilha de frames pronta, com uma chave por frame e interpolação discreta.",
+				color = GodotColors.textDim,
+				size = 11,
+			)
+			GText("Sprite alvo", color = GodotColors.textDim, size = 11)
+			GButton(
+				text = target?.let { "${it.name}  ·  ${it.type}" } ?: "Escolher Sprite2D/AnimatedSprite2D…",
+				icon = target?.type ?: "Sprite2D",
+				onClick = { picking = true },
+			)
+			when (kind) {
+				"sprite2d", "sprite3d" -> GText(
+					"Sprite com ${info?.hframes ?: 1}×${info?.vframes ?: 1} = $total frames",
+					color = GodotColors.accentBright,
+					size = 11,
+				)
+				"animated_sprite2d", "animated_sprite3d" -> GText(
+					"AnimatedSprite: ${info?.animation?.ifEmpty { "sem animação" }} · $total frames",
+					color = GodotColors.accentBright,
+					size = 11,
+				)
+				"none" -> if (target != null) {
+					GText("Este nó não expõe frames de sprite.", color = GodotColors.danger, size = 11)
+				}
+			}
+			GText("Nome da animação", color = GodotColors.textDim, size = 11)
+			GTextField(
+				value = animationName,
+				onValueChange = { animationName = it },
+				placeholder = "frames",
+				modifier = Modifier.fillMaxWidth(),
+			)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					GText("FPS", color = GodotColors.textDim, size = 10)
+					GTextField(
+						value = fpsText,
+						onValueChange = { fpsText = it.filter { ch -> ch.isDigit() }.take(3) },
+						placeholder = "10",
+						keyboardType = KeyboardType.Number,
+						modifier = Modifier.fillMaxWidth(),
+					)
+				}
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					GText("Do frame", color = GodotColors.textDim, size = 10)
+					GTextField(
+						value = fromText,
+						onValueChange = { fromText = it.filter { ch -> ch.isDigit() }.take(5) },
+						placeholder = "0",
+						keyboardType = KeyboardType.Number,
+						modifier = Modifier.fillMaxWidth(),
+					)
+				}
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					GText("Até o frame", color = GodotColors.textDim, size = 10)
+					GTextField(
+						value = toText,
+						onValueChange = { toText = it.filter { ch -> ch.isDigit() }.take(5) },
+						placeholder = if (total > 0) (total - 1).toString() else "0",
+						keyboardType = KeyboardType.Number,
+						modifier = Modifier.fillMaxWidth(),
+					)
+				}
+			}
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GCheckbox(checked = loop, onChange = { loop = it })
+				GText("Repetir em loop", size = 12)
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Criar animação",
+					icon = "Animation",
+					selected = true,
+					enabled = target != null && supported && animationName.isNotBlank(),
+					onClick = {
+						val chosen = target
+						if (chosen != null) {
+							val from = (fromText.toIntOrNull() ?: 0).coerceAtLeast(0)
+							var to = toText.toIntOrNull() ?: if (total > 0) total - 1 else from
+							if (to < from) {
+								to = from
+							}
+							val fps = (fpsText.toIntOrNull() ?: 10).coerceIn(1, 60)
+							val name = animationName.trim().ifEmpty { "frames" }
+							bridge?.buildFrameAnimation(playerId, name, chosen.id, from, to, fps, loop)
+							onCreated(name)
+						}
+					},
+				)
+			}
+		}
+	}
+	if (picking) {
+		NodePickerDialog(
+			title = "Escolher sprite",
+			nodes = nodes,
+			onPick = { node -> target = node; picking = false },
+			onDismiss = { picking = false },
+		)
+	}
+}
+
+@Composable
 private fun AnimationTimeline(
 	detail: AnimationDetail?,
 	playback: AnimationPlayback?,
@@ -395,9 +578,13 @@ private fun AnimationTimeline(
 	onInsertKey: (Int, Double) -> Unit,
 	onRemoveKey: (Int, Int) -> Unit,
 	onTrackEnabled: (Int, Boolean) -> Unit,
+	onRemoveTrack: (Int) -> Unit,
+	onEditKeyValue: (Int, Int, String) -> Unit,
+	onEditKeyTransition: (Int, Int, Double) -> Unit,
 ) {
 	val tracks = detail?.tracks.orEmpty()
 	val length = (detail?.length ?: 1.0).coerceAtLeast(0.01)
+	val step = detail?.step?.takeIf { it > 0.0 } ?: 0.1
 	val density = LocalDensity.current
 	val textMeasurer = rememberTextMeasurer()
 	val rulerStyle = remember {
@@ -412,11 +599,26 @@ private fun AnimationTimeline(
 	var dragTrack by remember { mutableIntStateOf(-1) }
 	var dragKey by remember { mutableIntStateOf(-1) }
 	var dragTime by remember { mutableStateOf<Double?>(null) }
+	var snap by remember(detail?.nodeId, detail?.animation) { mutableStateOf(true) }
+	var editingKeyValue by remember { mutableStateOf(false) }
+	var editingKeyTransition by remember { mutableStateOf(false) }
+	var removingTrack by remember { mutableStateOf<Int?>(null) }
 
 	val pxPerSec = basePxPerSec * zoom
 	val position = playback?.takeIf { it.nodeId == detail?.nodeId }?.position ?: detail?.position ?: 0.0
+	val selectedTrackInfo = tracks.firstOrNull { it.index == selectedTrack }
+	val selectedKeyInfo = selectedTrackInfo?.keys?.getOrNull(selectedKey)
 
 	fun maxStart(): Double = (length - viewportWidth / pxPerSec).coerceAtLeast(0.0)
+
+	fun snapTime(time: Double): Double {
+		val clamped = time.coerceIn(0.0, length)
+		return if (snap && step > 0.0) {
+			(kotlin.math.round(clamped / step) * step).coerceIn(0.0, length)
+		} else {
+			clamped
+		}
+	}
 
 	fun setZoom(next: Float) {
 		val clamped = next.coerceIn(0.25f, 8f)
@@ -450,6 +652,11 @@ private fun AnimationTimeline(
 				zoom = (viewportWidth / (basePxPerSec * length.toFloat())).coerceIn(0.25f, 8f)
 				viewStart = 0.0
 			})
+			GChip(
+				text = "Snap",
+				selected = snap,
+				onClick = { snap = !snap },
+			)
 			Spacer(Modifier.weight(1f))
 			GIconButton(
 				"Add",
@@ -457,7 +664,7 @@ private fun AnimationTimeline(
 				size = 30,
 				iconSize = 15,
 				enabled = selectedTrack >= 0,
-				onClick = { onInsertKey(selectedTrack, position) },
+				onClick = { onInsertKey(selectedTrack, snapTime(position)) },
 			)
 			GIconButton(
 				"Remove",
@@ -469,6 +676,44 @@ private fun AnimationTimeline(
 			)
 		}
 		GDivider()
+		if (selectedKeyInfo != null) {
+			Row(
+				Modifier.fillMaxWidth().height(34.dp).background(GodotColors.base).padding(horizontal = 8.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText(
+					formatAnimationTime(selectedKeyInfo.time),
+					color = GodotColors.accentBright,
+					size = 10,
+					family = FontFamily.Monospace,
+				)
+				GText(
+					selectedKeyInfo.value,
+					Modifier.weight(1f),
+					color = GodotColors.text,
+					size = 10,
+					family = FontFamily.Monospace,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+				GIconButton("Edit", "Editar valor da chave", size = 26, iconSize = 13, onClick = { editingKeyValue = true })
+				GChip(
+					text = "Transição",
+					selected = false,
+					onClick = { editingKeyTransition = true },
+				)
+				GIconButton(
+					"Remove",
+					"Remover chave",
+					size = 26,
+					iconSize = 13,
+					tint = GodotColors.danger,
+					onClick = { onRemoveKey(selectedTrack, selectedKey) },
+				)
+			}
+			GDivider()
+		}
 
 		Row(Modifier.fillMaxWidth().height(26.dp)) {
 			Box(
@@ -481,15 +726,15 @@ private fun AnimationTimeline(
 			Box(
 				Modifier.weight(1f).fillMaxHeight().background(GodotColors.surfaceLow)
 					.onSizeChanged { viewportWidth = it.width.toFloat().coerceAtLeast(1f) }
-					.pointerInput(pxPerSec, viewStart, length) {
+					.pointerInput(pxPerSec, viewStart, length, snap, step) {
 						detectTapGestures { offset ->
-							onSeek((viewStart + offset.x / pxPerSec).coerceIn(0.0, length))
+							onSeek(snapTime(viewStart + offset.x / pxPerSec))
 						}
 					}
-					.pointerInput(pxPerSec, viewportWidth, length) {
-						detectHorizontalDragGestures { change, amount ->
+					.pointerInput(pxPerSec, viewStart, length, snap, step) {
+						detectHorizontalDragGestures { change, _ ->
 							change.consume()
-							viewStart = (viewStart - amount / pxPerSec).coerceIn(0.0, maxStart())
+							onSeek(snapTime(viewStart + change.position.x / pxPerSec))
 						}
 					},
 			) {
@@ -549,7 +794,7 @@ private fun AnimationTimeline(
 								maxLines = 1,
 								overflow = TextOverflow.Ellipsis,
 							)
-							GText(track.typeName, color = GodotColors.textDim, size = 8, maxLines = 1)
+							GText("${track.typeName} · ${track.keys.size} chaves", color = GodotColors.textDim, size = 8, maxLines = 1)
 						}
 						GIconButton(
 							name = if (track.enabled) "GuiChecked" else "Close",
@@ -558,6 +803,14 @@ private fun AnimationTimeline(
 							iconSize = 12,
 							tint = if (track.enabled) GodotColors.text else GodotColors.textDisabled,
 							onClick = { onTrackEnabled(track.index, !track.enabled) },
+						)
+						GIconButton(
+							"Remove",
+							"Remover trilha",
+							size = 22,
+							iconSize = 12,
+							tint = GodotColors.danger,
+							onClick = { removingTrack = track.index },
 						)
 					}
 					Box(
@@ -574,7 +827,7 @@ private fun AnimationTimeline(
 									} else {
 										selectedTrack = track.index
 										selectedKey = -1
-										onSeek(time)
+										onSeek(snapTime(time))
 									}
 								}
 							}
@@ -612,7 +865,7 @@ private fun AnimationTimeline(
 									},
 									onDragEnd = {
 										if (keyDrag && localTrack >= 0 && localKey >= 0) {
-											onMoveKey(localTrack, localKey, localTime)
+											onMoveKey(localTrack, localKey, snapTime(localTime))
 										}
 										keyDrag = false
 										localTrack = -1
@@ -693,6 +946,47 @@ private fun AnimationTimeline(
 				GDivider()
 			}
 			Spacer(Modifier.height(16.dp))
+		}
+	}
+
+	val keyInfo = selectedKeyInfo
+	if (editingKeyValue && keyInfo != null) {
+		TextDialog(
+			title = "Valor da chave",
+			label = "Valor (ex.: 3, Vector2(1, 2), true)",
+			initial = keyInfo.value,
+			onDismiss = { editingKeyValue = false },
+		) { text ->
+			editingKeyValue = false
+			onEditKeyValue(selectedTrack, selectedKey, text)
+		}
+	}
+	if (editingKeyTransition && keyInfo != null) {
+		TextDialog(
+			title = "Transição da chave",
+			label = "Transição (0 a 1)",
+			initial = String.format(Locale.US, "%.2f", keyInfo.transition),
+			onDismiss = { editingKeyTransition = false },
+		) { text ->
+			val value = text.trim().replace(',', '.').toDoubleOrNull()
+			if (value != null && value.isFinite() && value >= 0.0 && value <= 1.0) {
+				editingKeyTransition = false
+				onEditKeyTransition(selectedTrack, selectedKey, value)
+			}
+		}
+	}
+	val removeIndex = removingTrack
+	if (removeIndex != null) {
+		ConfirmDialog(
+			"Remover trilha?",
+			"A trilha e todas as suas chaves serão removidas.",
+			"Remover",
+			onDismiss = { removingTrack = null },
+		) {
+			removingTrack = null
+			selectedTrack = -1
+			selectedKey = -1
+			onRemoveTrack(removeIndex)
 		}
 	}
 }

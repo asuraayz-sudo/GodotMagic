@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
+import kotlin.math.floor
 import kotlin.math.min
 
 private fun prettyName(name: String): String =
@@ -351,8 +353,11 @@ private fun NodePreviewCard(preview: NodePreview) {
 					srcHeight = frameHeight
 				}
 				val fit = min((size.width * 0.8f) / srcWidth, (size.height * 0.8f) / srcHeight)
-				val drawWidth = srcWidth * fit
-				val drawHeight = srcHeight * fit
+				// Pixel art: quando estiver ampliando, use apenas múltiplos inteiros
+				// para que cada pixel da textura ocupe a mesma quantidade de pixels.
+				val pixelFit = if (fit >= 1f) floor(fit) else fit
+				val drawWidth = srcWidth * pixelFit
+				val drawHeight = srcHeight * pixelFit
 				val scaleX = (if (preview.scaleX == 0f) 1f else preview.scaleX) * (if (preview.flipH) -1f else 1f)
 				val scaleY = (if (preview.scaleY == 0f) 1f else preview.scaleY) * (if (preview.flipV) -1f else 1f)
 				withTransform({
@@ -370,6 +375,7 @@ private fun NodePreviewCard(preview: NodePreview) {
 						dstOffset = IntOffset(left.toInt(), top.toInt()),
 						dstSize = IntSize(drawWidth.toInt().coerceAtLeast(1), drawHeight.toInt().coerceAtLeast(1)),
 						colorFilter = if (modulate != Color.White) ColorFilter.tint(modulate, BlendMode.Modulate) else null,
+						filterQuality = FilterQuality.None,
 					)
 				}
 			}

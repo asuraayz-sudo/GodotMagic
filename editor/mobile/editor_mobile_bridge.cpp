@@ -1392,9 +1392,9 @@ void EditorMobileBridge::_send_node_preview(const String &p_id) {
 		if (image.is_valid() && !image->is_empty()) {
 			const int original_width = image->get_width();
 			const int original_height = image->get_height();
-			if (original_width > 512 || original_height > 512) {
-				const float factor = 512.0f / float(MAX(original_width, original_height));
-				image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)));
+			if (original_width > 1024 || original_height > 1024) {
+				const float factor = 1024.0f / float(MAX(original_width, original_height));
+				image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)), Image::INTERPOLATE_NEAREST);
 			}
 			const int width = image->get_width();
 			const int height = image->get_height();
@@ -1431,6 +1431,89 @@ void EditorMobileBridge::_send_node_preview(const String &p_id) {
 	event["scale_y"] = scale.y;
 	event["rotation"] = rotation;
 	event["modulate"] = "#" + modulate.to_html();
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_frame_info(const String &p_id) {
+	Node *node = _find_node(p_id);
+	if (!node) {
+		node = _selected_node();
+	}
+	if (!node) {
+		return;
+	}
+
+	Dictionary event;
+	event["type"] = "sprite_frames_info";
+	event["id"] = _id_of(node);
+	event["kind"] = "none";
+	event["hframes"] = 1;
+	event["vframes"] = 1;
+	event["total_frames"] = 0;
+	event["frame"] = 0;
+	event["animation"] = "";
+	Array animations;
+
+	if (Sprite2D *sprite = Object::cast_to<Sprite2D>(node)) {
+		event["kind"] = "sprite2d";
+		const int hframes = MAX(sprite->get_hframes(), 1);
+		const int vframes = MAX(sprite->get_vframes(), 1);
+		event["hframes"] = hframes;
+		event["vframes"] = vframes;
+		event["total_frames"] = hframes * vframes;
+		event["frame"] = sprite->get_frame();
+	} else if (Sprite3D *sprite = Object::cast_to<Sprite3D>(node)) {
+		event["kind"] = "sprite3d";
+		const int hframes = MAX(sprite->get_hframes(), 1);
+		const int vframes = MAX(sprite->get_vframes(), 1);
+		event["hframes"] = hframes;
+		event["vframes"] = vframes;
+		event["total_frames"] = hframes * vframes;
+		event["frame"] = sprite->get_frame();
+	} else if (AnimatedSprite2D *sprite = Object::cast_to<AnimatedSprite2D>(node)) {
+		event["kind"] = "animated_sprite2d";
+		Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+		const StringName current = sprite->get_animation();
+		event["animation"] = String(current);
+		event["frame"] = sprite->get_frame();
+		if (frames.is_valid()) {
+			int total = frames->get_frame_count(current);
+			for (const String &name : frames->get_animation_names()) {
+				Dictionary entry;
+				const int count = frames->get_frame_count(name);
+				entry["name"] = name;
+				entry["frames"] = count;
+				entry["speed"] = frames->get_animation_speed(name);
+				animations.push_back(entry);
+				if (name == String(current)) {
+					total = count;
+				}
+			}
+			event["total_frames"] = total;
+		}
+	} else if (AnimatedSprite3D *sprite = Object::cast_to<AnimatedSprite3D>(node)) {
+		event["kind"] = "animated_sprite3d";
+		Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+		const StringName current = sprite->get_animation();
+		event["animation"] = String(current);
+		event["frame"] = sprite->get_frame();
+		if (frames.is_valid()) {
+			int total = frames->get_frame_count(current);
+			for (const String &name : frames->get_animation_names()) {
+				Dictionary entry;
+				const int count = frames->get_frame_count(name);
+				entry["name"] = name;
+				entry["frames"] = count;
+				entry["speed"] = frames->get_animation_speed(name);
+				animations.push_back(entry);
+				if (name == String(current)) {
+					total = count;
+				}
+			}
+			event["total_frames"] = total;
+		}
+	}
+	event["animations"] = animations;
 	_emit_event(event);
 }
 
@@ -2030,6 +2113,8 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_animation_position(path);
 	} else if (cmd == "node_preview") {
 		_send_node_preview(value);
+	} else if (cmd == "animation_frames_info") {
+		_send_frame_info(value);
 	} else if (cmd == "animation_seek") {
 		const String anim_name = p_command.get("animation", "");
 		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
@@ -2152,6 +2237,53 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			editor_interface->mark_scene_as_unsaved();
 			_send_animation_detail(path, anim_name);
 		}
+	} else if (cmd == "animation_key_value") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const int key = String(p_command.get("key", "-1")).to_int();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count() && key >= 0 && key < anim->track_get_key_count(track)) {
+			const String text = String(p_command.get("value", ""));
+			Variant new_value = VariantUtilityFunctions::str_to_var(text);
+			if (new_value.get_type() == Variant::NIL && !text.strip_edges().is_empty()) {
+				new_value = text;
+			}
+			const Variant old_value = anim->track_get_key_value(track, key);
+			undo_redo->create_action("Editar valor da chave");
+			undo_redo->add_do_method(anim.ptr(), "track_set_key_value", track, key, new_value);
+			undo_redo->add_undo_method(anim.ptr(), "track_set_key_value", track, key, old_value);
+			undo_redo->commit_action();
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+		}
+	} else if (cmd == "animation_key_transition") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		const int key = String(p_command.get("key", "-1")).to_int();
+		const double transition = String(p_command.get("transition", "1")).to_float();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count() && key >= 0 && key < anim->track_get_key_count(track)) {
+			const real_t old_transition = anim->track_get_key_transition(track, key);
+			undo_redo->create_action("Editar transição da chave");
+			undo_redo->add_do_method(anim.ptr(), "track_set_key_transition", track, key, transition);
+			undo_redo->add_undo_method(anim.ptr(), "track_set_key_transition", track, key, old_transition);
+			undo_redo->commit_action();
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+		}
+	} else if (cmd == "animation_track_remove") {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		const String anim_name = p_command.get("animation", "");
+		const int track = String(p_command.get("track", "-1")).to_int();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
+		if (anim.is_valid() && track >= 0 && track < anim->get_track_count()) {
+			anim->remove_track(track);
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_detail(path, anim_name);
+			_send_animation();
+		}
 	} else if (cmd == "animation_track_enabled") {
 		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
 		const String anim_name = p_command.get("animation", "");
@@ -2212,6 +2344,9 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (library->add_animation(anim_name, anim) != OK) {
 			return;
 		}
+		if (!player->is_playing()) {
+			player->set_current_animation(anim_name);
+		}
 		editor_interface->mark_scene_as_unsaved();
 		_send_animation();
 		_send_animation_detail(path, anim_name);
@@ -2263,14 +2398,139 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			relative = String(anim_root->get_path_to(target));
 		}
 		const double time = MAX(value.to_float(), 0.0);
-		const int track = anim->add_track(Animation::TYPE_VALUE);
-		if (track < 0) {
-			return;
+		const NodePath track_path = NodePath(relative + ":" + property);
+		int track = -1;
+		for (int i = 0; i < anim->get_track_count(); i++) {
+			if (anim->track_get_type(i) == Animation::TYPE_VALUE && String(anim->track_get_path(i)) == String(track_path)) {
+				track = i;
+				break;
+			}
 		}
-		anim->track_set_path(track, NodePath(relative + ":" + property));
+		if (track < 0) {
+			track = anim->add_track(Animation::TYPE_VALUE);
+			if (track < 0) {
+				return;
+			}
+			anim->track_set_path(track, track_path);
+			if (property == "frame" || property == "visible" || property == "animation") {
+				anim->track_set_interpolation_type(track, Animation::INTERPOLATION_NEAREST);
+			}
+		}
 		anim->track_insert_key(track, time, key_value);
 		if (time > anim->get_length()) {
 			anim->set_length(time + 0.5);
+		}
+		editor_interface->mark_scene_as_unsaved();
+		_send_animation_detail(path, anim_name);
+		_send_animation();
+	} else if (cmd == "animation_frames_build") {
+		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		if (!player) {
+			return;
+		}
+		String anim_name = String(p_command.get("animation", "")).strip_edges();
+		if (anim_name.is_empty()) {
+			anim_name = "frames";
+		}
+		Ref<Animation> anim = player->get_animation(anim_name);
+		if (anim.is_null()) {
+			Ref<AnimationLibrary> library;
+			if (player->has_animation_library(StringName())) {
+				library = player->get_animation_library(StringName());
+			} else {
+				library.instantiate();
+				player->add_animation_library(StringName(), library);
+			}
+			if (library.is_null()) {
+				return;
+			}
+			const String base = anim_name;
+			int suffix = 2;
+			while (library->has_animation(anim_name)) {
+				anim_name = base + " " + itos(suffix++);
+			}
+			anim.instantiate();
+			anim->set_length(1.0);
+			if (library->add_animation(anim_name, anim) != OK) {
+				return;
+			}
+		}
+		Node *target = _find_node(p_command.get("node", ""));
+		if (!target) {
+			target = _selected_node();
+		}
+		if (!target) {
+			return;
+		}
+		const String property = String(p_command.get("property", "frame")).strip_edges().is_empty() ? String("frame") : String(p_command.get("property", "frame"));
+		int total_frames = 0;
+		if (Sprite2D *sprite = Object::cast_to<Sprite2D>(target)) {
+			total_frames = MAX(sprite->get_hframes(), 1) * MAX(sprite->get_vframes(), 1);
+		} else if (Sprite3D *sprite = Object::cast_to<Sprite3D>(target)) {
+			total_frames = MAX(sprite->get_hframes(), 1) * MAX(sprite->get_vframes(), 1);
+		} else if (AnimatedSprite2D *sprite = Object::cast_to<AnimatedSprite2D>(target)) {
+			Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+			if (frames.is_valid()) {
+				total_frames = frames->get_frame_count(sprite->get_animation());
+			}
+		} else if (AnimatedSprite3D *sprite = Object::cast_to<AnimatedSprite3D>(target)) {
+			Ref<SpriteFrames> frames = sprite->get_sprite_frames();
+			if (frames.is_valid()) {
+				total_frames = frames->get_frame_count(sprite->get_animation());
+			}
+		}
+		int from = String(p_command.get("from", "0")).to_int();
+		int to = String(p_command.get("to", "-1")).to_int();
+		from = MAX(from, 0);
+		if (to < 0) {
+			to = total_frames > 0 ? total_frames - 1 : from;
+		}
+		if (total_frames > 0) {
+			to = MIN(to, total_frames - 1);
+			from = MIN(from, to);
+		}
+		if (to < from) {
+			to = from;
+		}
+		const int fps = MAX(1, String(p_command.get("fps", "10")).to_int());
+		const bool loop = String(p_command.get("loop", "true")) == "true";
+		Node *anim_root = player->get_node_or_null(player->get_root_node());
+		if (!anim_root) {
+			anim_root = player;
+		}
+		String relative = ".";
+		if (anim_root && anim_root != target) {
+			relative = String(anim_root->get_path_to(target));
+		}
+		const NodePath track_path = NodePath(relative + ":" + property);
+		int track = -1;
+		for (int i = 0; i < anim->get_track_count(); i++) {
+			if (anim->track_get_type(i) == Animation::TYPE_VALUE && String(anim->track_get_path(i)) == String(track_path)) {
+				track = i;
+				break;
+			}
+		}
+		if (track >= 0) {
+			while (anim->track_get_key_count(track) > 0) {
+				anim->track_remove_key(track, 0);
+			}
+		} else {
+			track = anim->add_track(Animation::TYPE_VALUE);
+			if (track < 0) {
+				return;
+			}
+			anim->track_set_path(track, track_path);
+		}
+		anim->track_set_interpolation_type(track, Animation::INTERPOLATION_NEAREST);
+		const int count = to - from + 1;
+		for (int i = 0; i < count; i++) {
+			anim->track_insert_key(track, double(i) / double(fps), Variant(from + i));
+		}
+		anim->set_step(1.0 / double(fps));
+		anim->set_length(MAX(double(count) / double(fps), 0.01));
+		anim->set_loop_mode(loop ? Animation::LOOP_LINEAR : Animation::LOOP_NONE);
+		if (!player->is_playing()) {
+			player->set_current_animation(anim_name);
 		}
 		editor_interface->mark_scene_as_unsaved();
 		_send_animation_detail(path, anim_name);
