@@ -1351,6 +1351,12 @@ private fun AnimationGraphTab(
 	}
 }
 
+private fun blendClamp(value: Float, low: Float, high: Float): Float {
+	val lo = min(low, high)
+	val hi = max(low, high)
+	return value.coerceIn(lo, hi)
+}
+
 private fun snapBlendValue(value: Float, step: Float): Float =
 	if (step > 0f) (value / step).roundToInt() * step else value
 
@@ -1478,8 +1484,8 @@ private fun BlendSpaceEditor(
 								}
 								if (moved) {
 									val raw = toWorld(change.position)
-									val x = snapBlendValue(raw.x, space.snapX).coerceIn(space.minX, space.maxX)
-									val y = if (space.is2d) snapBlendValue(raw.y, space.snapY).coerceIn(space.minY, space.maxY) else 0f
+									val x = snapBlendValue(raw.x, space.snapX).let { blendClamp(it, space.minX, space.maxX) }
+									val y = if (space.is2d) snapBlendValue(raw.y, space.snapY).let { blendClamp(it, space.minY, space.maxY) } else 0f
 									lastWorld = Offset(x, y)
 									localPositions[hit] = lastWorld
 								}
@@ -1554,8 +1560,8 @@ private fun BlendSpaceEditor(
 					graph.path,
 					animation,
 					name,
-					x.coerceIn(space.minX, space.maxX),
-					y.coerceIn(space.minY, space.maxY),
+					x.let { blendClamp(it, space.minX, space.maxX) },
+					y.let { blendClamp(it, space.minY, space.maxY) },
 				)
 				showAdd = false
 			},
