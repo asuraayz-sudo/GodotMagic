@@ -197,6 +197,7 @@ data class AnimationNodeInfo(
 	val animations: List<AnimationEntry>,
 	val rootType: String = "",
 	val rootCaption: String = "",
+	val advanceExpressionBaseNode: String = ".",
 	val isStateMachine: Boolean = false,
 	val isBlendTree: Boolean = false,
 	val currentState: String = "",
@@ -579,6 +580,9 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 
 	fun setAnimationTreeParameter(id: String, parameter: String, text: String) =
 		send("animation_tree_parameter", parameter, mapOf("path" to id, "text" to text))
+
+	fun setAnimationTreeExpressionBaseNode(id: String, base: String) =
+		send("animation_tree_expression_base", "", mapOf("path" to id, "text" to base))
 
 	fun travelAnimationTree(id: String, state: String) = send("animation_tree_travel", state, mapOf("path" to id))
 
@@ -1082,6 +1086,7 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 						},
 						rootType = item.optString("root_type"),
 						rootCaption = item.optString("root_caption"),
+						advanceExpressionBaseNode = item.optString("advance_expression_base_node", "."),
 						isStateMachine = item.optBoolean("is_state_machine"),
 						isBlendTree = item.optBoolean("is_blend_tree"),
 						currentState = item.optString("current_state"),

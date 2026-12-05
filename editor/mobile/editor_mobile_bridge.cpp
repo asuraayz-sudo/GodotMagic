@@ -1245,6 +1245,7 @@ static void _fill_animation_tree_info(AnimationTree *p_tree, Dictionary &r_item)
 	r_item["state_end"] = false;
 	r_item["state_position"] = 0.0;
 	r_item["state_length"] = 0.0;
+	r_item["advance_expression_base_node"] = String(p_tree->get_advance_expression_base_node());
 	Array states;
 	Array transitions;
 	Array tree_nodes;
@@ -2599,6 +2600,17 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		editor_interface->mark_scene_as_unsaved();
 		_send_animation();
 		_send_animation_position(path);
+	} else if (cmd == "animation_tree_expression_base") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			String base = String(p_command.get("text", "")).strip_edges();
+			if (base.is_empty()) {
+				base = ".";
+			}
+			tree->set_advance_expression_base_node(NodePath(base));
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation();
+		}
 	} else if (cmd == "animation_tree_travel" || cmd == "animation_tree_start") {
 		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
 		if (!tree) {

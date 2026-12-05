@@ -96,6 +96,9 @@ private fun graphDistanceToSegment(point: Offset, a: Offset, b: Offset): Float {
 
 private fun graphTypeLabel(type: String): String = type.replaceFirst("AnimationNode", "")
 
+private fun graphNodeTitle(node: AnimationGraphNode): String =
+	if (node.isOutput) "Output" else node.name.ifEmpty { node.caption }
+
 @Composable
 fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
 	LaunchedEffect(bridge) { bridge?.requestAnimation() }
@@ -1212,7 +1215,7 @@ private fun AnimationGraphTab(
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(6.dp),
 			) {
-				GText(selectedNodeInfo.caption.ifEmpty { selectedNodeInfo.name }, color = GodotColors.accentBright, size = 12, maxLines = 1)
+				GText(graphNodeTitle(selectedNodeInfo), color = GodotColors.accentBright, size = 12, maxLines = 1)
 				GText(graphTypeLabel(selectedNodeInfo.type), color = GodotColors.textDim, size = 9, family = FontFamily.Monospace)
 				if (!selectedNodeInfo.isEnd) {
 					GButton("Conectar", icon = "Curve2D", height = 30, selected = true, enabled = !selectedNodeInfo.isOutput, onClick = { connectSource = selectedNodeInfo.name })
@@ -1341,6 +1344,7 @@ private fun AnimationGraphTab(
 		if (link != null) {
 			GraphTransitionDialog(
 				link = link,
+				expressionBase = node.advanceExpressionBaseNode,
 				onDismiss = { transitionTarget = null },
 				onSave = { switchMode, advanceMode, condition, expression, xfade, priority ->
 					bridge?.setAnimationGraphTransition(graph.id, graph.path, link.from, link.to, switchMode, advanceMode, condition, expression, xfade, priority)
@@ -1960,7 +1964,7 @@ private fun DrawScope.drawGraph(
 		)
 		val titleStyle = TextStyle(color = GodotColors.text, fontSize = (11f * zoom).sp, fontWeight = FontWeight.SemiBold)
 		val captionStyle = TextStyle(color = GodotColors.textDim, fontSize = (8.5f * zoom).sp, fontFamily = FontFamily.Monospace)
-		val title = textMeasurer.measure(AnnotatedString(graphNode.caption.ifEmpty { graphNode.name }), titleStyle)
+		val title = textMeasurer.measure(AnnotatedString(graphNodeTitle(graphNode)), titleStyle)
 		drawText(title, topLeft = Offset(topLeft.x + 10f * scale, topLeft.y + 5f * scale))
 		val subtitle = if (graphNode.animation.isNotEmpty()) graphNode.animation else graphTypeLabel(graphNode.type)
 		val caption = textMeasurer.measure(AnnotatedString(subtitle), captionStyle)
@@ -2049,7 +2053,7 @@ private fun GraphConnectDialog(
 					Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(8.dp),
 					verticalArrangement = Arrangement.spacedBy(6.dp),
 				) {
-					GText(target.caption.ifEmpty { target.name }, size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					GText(graphNodeTitle(target), size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
 					if (graph.isBlendTree) {
 						if (target.inputs.isEmpty()) {
 							GText("Sem entradas.", color = GodotColors.textDim, size = 10)
@@ -2100,6 +2104,7 @@ private fun GraphAnimationDialog(
 @Composable
 private fun GraphTransitionDialog(
 	link: AnimationGraphLink,
+	expressionBase: String,
 	onDismiss: () -> Unit,
 	onSave: (switchMode: Int, advanceMode: Int, condition: String, expression: String, xfade: Float, priority: Int) -> Unit,
 ) {
@@ -2123,8 +2128,29 @@ private fun GraphTransitionDialog(
 				GChip(text = "Sincronizar", selected = switchMode == 1, onClick = { switchMode = 1 })
 				GChip(text = "No fim", selected = switchMode == 2, onClick = { switchMode = 2 })
 			}
-			GTextField(value = condition, onValueChange = { condition = it }, placeholder = "Condição (ex.: is_running)", modifier = Modifier.fillMaxWidth())
-			GTextField(value = expression, onValueChange = { expression = it }, placeholder = "Expressão de avanço", modifier = Modifier.fillMaxWidth())
+			GText("Condição de avanço (parâmetro booleano)", color = GodotColors.textDim, size = 10)
+			GTextField(value = condition, onValueChange = { condition = it }, placeholder = "ex.: is_running", modifier = Modifier.fillMaxWidth())
+			GText("Expressão de avanço (ex.: is_walking && !is_idle)", color = GodotColors.textDim, size = 10)
+			GTextField(
+				value = expression,
+				onValueChange = { expression = it },
+				placeholder = "ex.: velocity.length() > 0.1",
+				modifier = Modifier.fillMaxWidth(),
+				singleLine = false,
+				textStyle = TextStyle(fontSize = 12.sp, color = GodotColors.text, fontFamily = FontFamily.Monospace),
+			)
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				GodotIcon("Info", Modifier.size(11.dp), 0.6f)
+				GText(
+					if (advanceMode == 2) {
+						"Nó base: ${expressionBase.ifEmpty { "." }} (ajuste em Parâmetros → Expressões)"
+					} else {
+						"Use Avanço = Automático para avaliar a condição/expressão."
+					},
+					color = GodotColors.textDim,
+					size = 9,
+				)
+			}
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				GTextField(
 					value = xfade,
@@ -2186,13 +2212,18 @@ private fun TreeStateProgress(position: Double, length: Double) {
 private fun TreeParametersTab(node: AnimationNodeInfo, bridge: MobileBridge?, modifier: Modifier = Modifier) {
 	val editable = node.parameters.filter { !it.readOnly }
 	val readOnly = node.parameters.filter { it.readOnly }
-	if (editable.isEmpty() && readOnly.isEmpty()) {
-		Box(modifier, contentAlignment = Alignment.Center) {
-			GText("Nenhum parâmetro exposto por este AnimationTree.", color = GodotColors.textDim, size = 12)
-		}
-		return
-	}
 	LazyColumn(modifier) {
+		item(key = "expression-base") {
+			TreeExpressionBaseRow(node, bridge)
+			GDivider()
+		}
+		if (editable.isEmpty() && readOnly.isEmpty()) {
+			item {
+				Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+					GText("Nenhum parâmetro exposto por este AnimationTree.", color = GodotColors.textDim, size = 12)
+				}
+			}
+		}
 		items(editable, key = { it.name }) { parameter ->
 			TreeParameterRow(node.id, parameter, bridge)
 			GDivider()
@@ -2233,6 +2264,45 @@ private fun TreeParametersTab(node: AnimationNodeInfo, bridge: MobileBridge?, mo
 				}
 				GDivider()
 			}
+		}
+	}
+}
+
+@Composable
+private fun TreeExpressionBaseRow(node: AnimationNodeInfo, bridge: MobileBridge?) {
+	var text by remember(node.id, node.advanceExpressionBaseNode) { mutableStateOf(node.advanceExpressionBaseNode) }
+	val changed = text.trim().ifEmpty { "." } != node.advanceExpressionBaseNode
+	Column(
+		Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 10.dp, vertical = 8.dp),
+		verticalArrangement = Arrangement.spacedBy(5.dp),
+	) {
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			GodotIcon("Info", Modifier.size(12.dp), 0.7f)
+			GText("Expressões de avanço", Modifier.weight(1f), size = 12, weight = FontWeight.SemiBold)
+		}
+		GText(
+			"Nó base das expressões (NodePath). Ex.: .. ou ../Player. As expressões são definidas nas transições, na aba Grafo.",
+			color = GodotColors.textDim,
+			size = 10,
+		)
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			GTextField(
+				value = text,
+				onValueChange = { text = it },
+				modifier = Modifier.weight(1f),
+				placeholder = ".",
+				textStyle = TextStyle(fontSize = 12.sp, color = GodotColors.text, fontFamily = FontFamily.Monospace),
+				onDone = { bridge?.setAnimationTreeExpressionBaseNode(node.id, text.trim().ifEmpty { "." }) },
+			)
+			GIconButton(
+				"GuiChecked",
+				"Aplicar nó base das expressões",
+				size = 32,
+				iconSize = 15,
+				selected = changed,
+				enabled = changed,
+				onClick = { bridge?.setAnimationTreeExpressionBaseNode(node.id, text.trim().ifEmpty { "." }) },
+			)
 		}
 	}
 }
