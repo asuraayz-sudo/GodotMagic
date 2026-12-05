@@ -282,6 +282,9 @@ private:
 	real_t grab_distance = 0.0;
 	bool simple_panning = false;
 
+	int better_2d_touch_count = 0;
+	uint64_t better_2d_suppress_pan_zoom_until_msec = 0;
+
 	MenuOption last_option = SNAP_USE;
 
 public:
@@ -504,6 +507,7 @@ private:
 	bool _gui_input_resize(const Ref<InputEvent> &p_event);
 	bool _gui_input_rotate(const Ref<InputEvent> &p_event);
 	bool _gui_input_select(const Ref<InputEvent> &p_event);
+	void _better_2d_track_touch(const Ref<InputEvent> &p_event);
 	bool _better_2d_touch_pans(const Ref<InputEventMouseButton> &p_button);
 	bool _gui_input_ruler_tool(const Ref<InputEvent> &p_event);
 	bool _gui_input_zoom_or_pan(const Ref<InputEvent> &p_event, bool p_already_accepted);

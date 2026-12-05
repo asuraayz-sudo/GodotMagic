@@ -31,6 +31,7 @@
 package org.godotengine.godot.input
 
 import android.os.Build
+import android.os.SystemClock
 import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -70,6 +71,9 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 
 	private var lastDragX: Float = 0.0f
 	private var lastDragY: Float = 0.0f
+
+	private var doubleTapDragEnabled = false
+	private var suppressPanUntil = 0L
 
 	override fun onDown(event: MotionEvent): Boolean {
 		inputHandler.handleMotionEvent(event, MotionEvent.ACTION_DOWN, nextDownIsDoubleTap)
@@ -163,7 +167,7 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 		if (contextClickInProgress) {
 			inputHandler.handleMouseEvent(event, event.actionMasked, MotionEvent.BUTTON_SECONDARY, false)
 			return true
-		} else if (scrollDeadzoneDisabled && !scaleInProgress) {
+		} else if (scrollDeadzoneDisabled && !scaleInProgress && SystemClock.uptimeMillis() >= suppressPanUntil) {
 			// The 'onScroll' event is triggered with a long delay.
 			// Force the 'InputEventScreenDrag' event earlier here.
 			// We don't toggle 'dragInProgress' here so that the scaling logic can override the drag operation if needed.
@@ -179,11 +183,21 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 	}
 
 	override fun onDoubleTapEvent(event: MotionEvent): Boolean {
-		if (event.actionMasked == MotionEvent.ACTION_UP) {
-			nextDownIsDoubleTap = false
-			inputHandler.handleMotionEvent(event)
-		} else if (event.actionMasked == MotionEvent.ACTION_MOVE && !panningAndScalingEnabled) {
-			inputHandler.handleMotionEvent(event)
+		when (event.actionMasked) {
+			MotionEvent.ACTION_UP -> {
+				nextDownIsDoubleTap = false
+				doubleTapDragEnabled = false
+				inputHandler.handleMotionEvent(event)
+			}
+			MotionEvent.ACTION_CANCEL -> {
+				nextDownIsDoubleTap = false
+				doubleTapDragEnabled = false
+			}
+			MotionEvent.ACTION_MOVE -> {
+				if (!panningAndScalingEnabled || doubleTapDragEnabled) {
+					inputHandler.handleMotionEvent(event)
+				}
+			}
 		}
 
 		return true
@@ -191,6 +205,7 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 
 	override fun onDoubleTap(event: MotionEvent): Boolean {
 		nextDownIsDoubleTap = true
+		doubleTapDragEnabled = !GodotInputHandler.isMouseEvent(event) && GodotLib.getGlobal("godot_magic/editor/better_2d_editor").toBoolean()
 		return true
 	}
 
@@ -200,6 +215,10 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 		distanceX: Float,
 		distanceY: Float
 	): Boolean {
+		if (SystemClock.uptimeMillis() < suppressPanUntil) {
+			return true
+		}
+
 		if (scaleInProgress) {
 			if (dragInProgress || (scrollDeadzoneDisabled && (lastDragX != 0.0f || lastDragY != 0.0f))) {
 				if (originEvent != null) {
@@ -226,7 +245,7 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 	}
 
 	override fun onScale(detector: ScaleGestureDetector): Boolean {
-		if (!panningAndScalingEnabled || pointerCaptureInProgress || dragInProgress) {
+		if (!panningAndScalingEnabled || pointerCaptureInProgress || dragInProgress || SystemClock.uptimeMillis() < suppressPanUntil) {
 			return false
 		}
 
@@ -237,7 +256,7 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 	}
 
 	override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-		if (!panningAndScalingEnabled || pointerCaptureInProgress || dragInProgress) {
+		if (!panningAndScalingEnabled || pointerCaptureInProgress || dragInProgress || doubleTapDragEnabled) {
 			return false
 		}
 		scaleInProgress = true
@@ -246,5 +265,6 @@ internal class GodotGestureHandler(private val inputHandler: GodotInputHandler) 
 
 	override fun onScaleEnd(detector: ScaleGestureDetector) {
 		scaleInProgress = false
+		suppressPanUntil = SystemClock.uptimeMillis() + 180L
 	}
 }

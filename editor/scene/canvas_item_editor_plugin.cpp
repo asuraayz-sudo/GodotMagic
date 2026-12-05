@@ -37,6 +37,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/keyboard.h"
+#include "core/os/os.h"
 #include "core/string/translation_server.h"
 #include "editor/animation/animation_player_editor_plugin.h"
 #include "editor/debugger/editor_debugger_node.h"
@@ -1460,12 +1461,18 @@ bool CanvasItemEditor::_gui_input_zoom_or_pan(const Ref<InputEvent> &p_event, bo
 }
 
 void CanvasItemEditor::_pan_callback(Vector2 p_scroll_vec, Ref<InputEvent> p_event) {
+	if (_better_2d_editor_enabled() && OS::get_singleton()->get_ticks_msec() < better_2d_suppress_pan_zoom_until_msec) {
+		return;
+	}
 	view_offset.x -= p_scroll_vec.x / zoom;
 	view_offset.y -= p_scroll_vec.y / zoom;
 	update_viewport();
 }
 
 void CanvasItemEditor::_zoom_callback(float p_zoom_factor, Vector2 p_origin, Ref<InputEvent> p_event) {
+	if (_better_2d_editor_enabled() && OS::get_singleton()->get_ticks_msec() < better_2d_suppress_pan_zoom_until_msec) {
+		return;
+	}
 	Ref<InputEventMouseButton> mb = p_event;
 	if (mb.is_valid()) {
 		// Special behavior for scroll events, as the zoom_by_increment method can smartly end up on powers of two.
@@ -2439,6 +2446,24 @@ bool CanvasItemEditor::_gui_input_move(const Ref<InputEvent> &p_event) {
 	return (k.is_valid() && (k->get_keycode() == Key::UP || k->get_keycode() == Key::DOWN || k->get_keycode() == Key::LEFT || k->get_keycode() == Key::RIGHT)); // Accept the key event in any case
 }
 
+void CanvasItemEditor::_better_2d_track_touch(const Ref<InputEvent> &p_event) {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+
+	Ref<InputEventScreenTouch> st = p_event;
+	if (st.is_valid()) {
+		if (st->is_pressed()) {
+			better_2d_touch_count++;
+		} else {
+			better_2d_touch_count = MAX(0, better_2d_touch_count - 1);
+			if (better_2d_touch_count == 1) {
+				// Ao levantar um dedo de um gesto de dois, o centro muda e o
+				// panner pode aplicar um salto. Ignora pan/zoom por um instante.
+				better_2d_suppress_pan_zoom_until_msec = now + 200;
+			}
+		}
+	}
+}
+
 bool CanvasItemEditor::_better_2d_touch_pans(const Ref<InputEventMouseButton> &p_button) {
 	return _better_2d_editor_enabled() && tool == TOOL_SELECT && _is_touch_select_press(p_button);
 }
@@ -2556,7 +2581,8 @@ bool CanvasItemEditor::_gui_input_select(const Ref<InputEvent> &p_event) {
 		}
 
 		Point2 click;
-		bool can_select = b.is_valid() && b->get_button_index() == MouseButton::LEFT && !panner->is_panning() && (tool == TOOL_SELECT || tool == TOOL_MOVE || tool == TOOL_SCALE || tool == TOOL_ROTATE);
+		const bool better_2d_double_tap = _better_2d_editor_enabled() && b.is_valid() && b->get_device() == InputEvent::DEVICE_ID_EMULATION && b->is_double_click();
+		bool can_select = b.is_valid() && b->get_button_index() == MouseButton::LEFT && (!panner->is_panning() || better_2d_double_tap) && (tool == TOOL_SELECT || tool == TOOL_MOVE || tool == TOOL_SCALE || tool == TOOL_ROTATE);
 		if (can_select) {
 			click = transform.affine_inverse().xform(b->get_position());
 			// Allow selecting on release when performed very small box selection (necessary when Shift is pressed, see below).
@@ -2802,6 +2828,10 @@ bool CanvasItemEditor::_gui_input_hover(const Ref<InputEvent> &p_event) {
 
 void CanvasItemEditor::_gui_input_viewport(const Ref<InputEvent> &p_event) {
 	bool accepted = false;
+
+	if (_better_2d_editor_enabled()) {
+		_better_2d_track_touch(p_event);
+	}
 
 	Ref<InputEventMouseButton> mb = p_event;
 	bool release_lmb = (mb.is_valid() && !mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT); // Required to properly release some stuff (e.g. selection box) while panning.
