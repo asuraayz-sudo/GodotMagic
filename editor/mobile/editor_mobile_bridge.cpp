@@ -2661,9 +2661,9 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			_send_animation();
 		}
 	} else if (cmd == "animation_track_add") {
-		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
 		const String anim_name = p_command.get("animation", "");
-		Ref<Animation> anim = player ? player->get_animation(anim_name) : Ref<Animation>();
+		Ref<Animation> anim = mixer ? mixer->get_animation(anim_name) : Ref<Animation>();
 		Node *target = _find_node(p_command.get("node", ""));
 		const String property = String(p_command.get("property", "")).strip_edges();
 		if (anim.is_null() || !target || property.is_empty()) {
@@ -2783,9 +2783,9 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (manual) {
 			to = from;
 		}
-		Node *anim_root = player->get_node_or_null(player->get_root_node());
+		Node *anim_root = mixer->get_node_or_null(mixer->get_root_node());
 		if (!anim_root) {
-			anim_root = player;
+			anim_root = mixer;
 		}
 		String relative = ".";
 		if (anim_root && anim_root != target) {
