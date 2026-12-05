@@ -114,6 +114,49 @@ data class AnimationTreeParameter(
 
 data class AnimationTreeNode(val name: String, val type: String, val caption: String)
 
+data class AnimationGraphPort(val name: String, val index: Int, val connectedFrom: String)
+
+data class AnimationGraphNode(
+	val name: String,
+	val type: String,
+	val caption: String,
+	val x: Float,
+	val y: Float,
+	val isStart: Boolean,
+	val isEnd: Boolean,
+	val isOutput: Boolean,
+	val canEnter: Boolean,
+	val animation: String,
+	val inputs: List<AnimationGraphPort>,
+)
+
+data class AnimationGraphLink(
+	val from: String,
+	val to: String,
+	val port: Int,
+	val switchMode: Int,
+	val advanceMode: Int,
+	val advanceCondition: String,
+	val advanceExpression: String,
+	val xfade: Float,
+	val priority: Int,
+)
+
+data class AnimationGraph(
+	val id: String,
+	val path: List<String>,
+	val rootType: String,
+	val isStateMachine: Boolean,
+	val isBlendTree: Boolean,
+	val canEdit: Boolean,
+	val hasParent: Boolean,
+	val nodes: List<AnimationGraphNode>,
+	val links: List<AnimationGraphLink>,
+	val allowedTypes: List<String>,
+	val animations: List<String>,
+	val rootCaption: String = "",
+)
+
 data class AnimationNodeInfo(
 	val id: String,
 	val name: String,
@@ -398,6 +441,9 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	var animationPlayback by mutableStateOf<AnimationPlayback?>(null)
 		private set
 
+	var animationGraph by mutableStateOf<AnimationGraph?>(null)
+		private set
+
 	var tilemaps by mutableStateOf<List<TileMapInfo>>(emptyList())
 		private set
 
@@ -516,6 +562,94 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		send("animation_detail", animation, mapOf("path" to id))
 
 	fun requestAnimationPosition(id: String) = send("animation_position", "", mapOf("path" to id))
+
+	fun requestAnimationGraph(id: String, path: List<String> = emptyList()) =
+		send("animation_graph", "", mapOf("path" to id, "graph_path" to path.joinToString("\n")))
+
+	fun addAnimationGraphNode(
+		id: String,
+		path: List<String>,
+		type: String,
+		name: String,
+		x: Float,
+		y: Float,
+		animation: String = "",
+		from: String = "",
+	) = send(
+		"animation_tree_add_node",
+		"",
+		mapOf(
+			"path" to id,
+			"graph_path" to path.joinToString("\n"),
+			"type" to type,
+			"name" to name,
+			"x" to x.toString(),
+			"y" to y.toString(),
+			"animation" to animation,
+			"from" to from,
+		),
+	)
+
+	fun removeAnimationGraphNode(id: String, path: List<String>, name: String) =
+		send("animation_tree_remove_node", "", mapOf("path" to id, "graph_path" to path.joinToString("\n"), "name" to name))
+
+	fun connectAnimationGraph(id: String, path: List<String>, from: String, to: String, port: Int) = send(
+		"animation_tree_connect",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "from" to from, "to" to to, "port" to port.toString()),
+	)
+
+	fun disconnectAnimationGraph(id: String, path: List<String>, from: String, to: String, port: Int) = send(
+		"animation_tree_disconnect",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "from" to from, "to" to to, "port" to port.toString()),
+	)
+
+	fun moveAnimationGraphNode(id: String, path: List<String>, name: String, x: Float, y: Float) = send(
+		"animation_tree_move_node",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "name" to name, "x" to x.toString(), "y" to y.toString()),
+	)
+
+	fun renameAnimationGraphNode(id: String, path: List<String>, old: String, new: String) = send(
+		"animation_tree_rename_node",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "old" to old, "new" to new),
+	)
+
+	fun setAnimationGraphTransition(
+		id: String,
+		path: List<String>,
+		from: String,
+		to: String,
+		switchMode: Int,
+		advanceMode: Int,
+		advanceCondition: String,
+		advanceExpression: String,
+		xfade: Float,
+		priority: Int,
+	) = send(
+		"animation_tree_set_transition",
+		"",
+		mapOf(
+			"path" to id,
+			"graph_path" to path.joinToString("\n"),
+			"from" to from,
+			"to" to to,
+			"switch_mode" to switchMode.toString(),
+			"advance_mode" to advanceMode.toString(),
+			"advance_condition" to advanceCondition,
+			"advance_expression" to advanceExpression,
+			"xfade" to xfade.toString(),
+			"priority" to priority.toString(),
+		),
+	)
+
+	fun setAnimationGraphNodeAnimation(id: String, path: List<String>, name: String, animation: String) = send(
+		"animation_tree_set_animation",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "name" to name, "animation" to animation),
+	)
 
 	fun seekAnimation(id: String, animation: String, time: Double) =
 		send("animation_seek", time.toString(), mapOf("path" to id, "animation" to animation))
@@ -932,6 +1066,53 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					fadingFrom = json.optString("fading_from"),
 					travelPath = json.optJSONArray("travel_path").strings(),
 					stateEnd = json.optBoolean("state_end"),
+				)
+			}
+			"animation_graph" -> {
+				animationGraph = AnimationGraph(
+					id = json.optString("id"),
+					path = json.optJSONArray("path").strings(),
+					rootType = json.optString("root_type"),
+					isStateMachine = json.optBoolean("is_state_machine"),
+					isBlendTree = json.optBoolean("is_blend_tree"),
+					canEdit = json.optBoolean("can_edit"),
+					hasParent = json.optBoolean("has_parent"),
+					nodes = json.optJSONArray("nodes").mapObjects { graphNode ->
+						AnimationGraphNode(
+							name = graphNode.optString("name"),
+							type = graphNode.optString("type"),
+							caption = graphNode.optString("caption"),
+							x = graphNode.optDouble("x").toFloat(),
+							y = graphNode.optDouble("y").toFloat(),
+							isStart = graphNode.optBoolean("is_start"),
+							isEnd = graphNode.optBoolean("is_end"),
+							isOutput = graphNode.optBoolean("is_output"),
+							canEnter = graphNode.optBoolean("can_enter"),
+							animation = graphNode.optString("animation"),
+							inputs = graphNode.optJSONArray("inputs").mapObjects { input ->
+								AnimationGraphPort(
+									name = input.optString("name"),
+									index = input.optInt("index"),
+									connectedFrom = input.optString("connected_from"),
+								)
+							},
+						)
+					},
+					links = json.optJSONArray("links").mapObjects { link ->
+						AnimationGraphLink(
+							from = link.optString("from"),
+							to = link.optString("to"),
+							port = link.optInt("port", -1),
+							switchMode = link.optInt("switch_mode"),
+							advanceMode = link.optInt("advance_mode"),
+							advanceCondition = link.optString("advance_condition"),
+							advanceExpression = link.optString("advance_expression"),
+							xfade = link.optDouble("xfade").toFloat(),
+							priority = link.optInt("priority", 1),
+						)
+					},
+					allowedTypes = json.optJSONArray("allowed_types").strings(),
+					animations = json.optJSONArray("animations").strings(),
 				)
 			}
 			"node_preview" -> {

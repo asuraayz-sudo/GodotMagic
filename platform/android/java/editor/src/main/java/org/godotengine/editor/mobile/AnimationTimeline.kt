@@ -2,6 +2,8 @@ package org.godotengine.editor.mobile
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,15 +31,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -50,15 +60,41 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private val animationPlayhead = Color(0xFFFF5C5C)
 private val animationTrackLabelWidth = 172.dp
 private val animationTrackHeight = 38.dp
+
+private const val graphNodeWidth = 150f
+private const val graphNodeHeader = 40f
+private const val graphPortRow = 22f
+
+private fun graphNodeHeight(inputCount: Int): Float =
+	if (inputCount <= 0) 54f else graphNodeHeader + inputCount * graphPortRow + 8f
+
+private fun graphInputPortOffset(index: Int): Float =
+	graphNodeHeader + graphPortRow * index + graphPortRow / 2f
+
+private fun graphDistanceToSegment(point: Offset, a: Offset, b: Offset): Float {
+	val ab = b - a
+	val lengthSq = ab.x * ab.x + ab.y * ab.y
+	if (lengthSq <= 0.0001f) return (point - a).getDistance()
+	val t = (((point - a).x * ab.x + (point - a).y * ab.y) / lengthSq).coerceIn(0f, 1f)
+	val projected = Offset(a.x + ab.x * t, a.y + ab.y * t)
+	return (point - projected).getDistance()
+}
+
+private fun graphTypeLabel(type: String): String = type.replaceFirst("AnimationNode", "")
 
 @Composable
 fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Unit) {
@@ -624,7 +660,10 @@ private fun AnimationTreeContent(
 	modifier: Modifier = Modifier,
 ) {
 	var tab by remember(node.id) { mutableIntStateOf(0) }
-	val tabs = listOf("Reprodução", "Parâmetros", "Linha do tempo")
+	val tabs = listOf("Grafo", "Reprodução", "Parâmetros", "Linha do tempo")
+	var graphPath by remember(node.id) { mutableStateOf<List<String>>(emptyList()) }
+	val graph = bridge?.animationGraph?.takeIf { it.id == node.id }
+	LaunchedEffect(node.id, graphPath) { bridge?.requestAnimationGraph(node.id, graphPath) }
 	val currentState = playback?.current?.takeIf { it.isNotEmpty() } ?: node.currentState
 	val fadingFrom = playback?.fadingFrom?.takeIf { it.isNotEmpty() } ?: node.fadingFrom
 	val travelPath = playback?.travelPath?.takeIf { it.isNotEmpty() } ?: node.travelPath
@@ -674,7 +713,15 @@ private fun AnimationTreeContent(
 		}
 		GDivider()
 		when (tab) {
-			0 -> TreePlaybackTab(
+			0 -> AnimationGraphTab(
+				node = node,
+				graph = graph,
+				path = graphPath,
+				onNavigate = { graphPath = it },
+				bridge = bridge,
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+			)
+			1 -> TreePlaybackTab(
 				node = node,
 				currentState = currentState,
 				fadingFrom = fadingFrom,
@@ -685,7 +732,7 @@ private fun AnimationTreeContent(
 				bridge = bridge,
 				modifier = Modifier.weight(1f).fillMaxWidth(),
 			)
-			1 -> TreeParametersTab(node, bridge, Modifier.weight(1f).fillMaxWidth())
+			2 -> TreeParametersTab(node, bridge, Modifier.weight(1f).fillMaxWidth())
 			else -> TreeTimelineTab(
 				node = node,
 				detail = detail,
@@ -827,6 +874,696 @@ private fun TreePlaybackTab(
 					"Use a aba Parâmetros para ajustar os valores deste nó de animação.",
 					color = GodotColors.textDim,
 					size = 10,
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun AnimationGraphTab(
+	node: AnimationNodeInfo,
+	graph: AnimationGraph?,
+	path: List<String>,
+	onNavigate: (List<String>) -> Unit,
+	bridge: MobileBridge?,
+	modifier: Modifier = Modifier,
+) {
+	if (graph == null || graph.id != node.id) {
+		Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+			GText("Carregando grafo…", color = GodotColors.textDim, size = 12)
+		}
+		return
+	}
+	val density = LocalDensity.current.density
+	val textMeasurer = rememberTextMeasurer()
+	var zoom by remember(graph.id, graph.path) { mutableFloatStateOf(1f) }
+	var pan by remember(graph.id, graph.path) { mutableStateOf(Offset.Zero) }
+	val positions = remember(graph.id, graph.path) {
+		mutableStateMapOf<String, Offset>().apply { graph.nodes.forEach { put(it.name, Offset(it.x, it.y)) } }
+	}
+	var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+	var selectedNode by remember(graph.id, graph.path) { mutableStateOf<String?>(null) }
+	var selectedLink by remember(graph.id, graph.path) { mutableStateOf<Int?>(null) }
+	var showAdd by remember { mutableStateOf(false) }
+	var connectSource by remember { mutableStateOf<String?>(null) }
+	var renameTarget by remember { mutableStateOf<String?>(null) }
+	var deleteTarget by remember { mutableStateOf<String?>(null) }
+	var animationTarget by remember { mutableStateOf<String?>(null) }
+	var transitionTarget by remember { mutableStateOf<Int?>(null) }
+	var framedKey by remember { mutableStateOf<String?>(null) }
+
+	LaunchedEffect(graph) {
+		graph.nodes.forEach { graphNode ->
+			if (!positions.containsKey(graphNode.name)) {
+				positions[graphNode.name] = Offset(graphNode.x, graphNode.y)
+			}
+		}
+	}
+
+	LaunchedEffect(graph, canvasSize) {
+		if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+			return@LaunchedEffect
+		}
+		val key = graph.id + "|" + graph.path.joinToString("/")
+		if (framedKey == key) {
+			return@LaunchedEffect
+		}
+		framedKey = key
+		if (graph.nodes.isEmpty()) {
+			return@LaunchedEffect
+		}
+		var minX = Float.MAX_VALUE
+		var minY = Float.MAX_VALUE
+		var maxX = -Float.MAX_VALUE
+		var maxY = -Float.MAX_VALUE
+		graph.nodes.forEach { graphNode ->
+			val position = positions[graphNode.name] ?: Offset(graphNode.x, graphNode.y)
+			minX = min(minX, position.x)
+			minY = min(minY, position.y)
+			maxX = max(maxX, position.x + graphNodeWidth)
+			maxY = max(maxY, position.y + graphNodeHeight(graphNode.inputs.size))
+		}
+		val worldWidth = (maxX - minX).coerceAtLeast(1f)
+		val worldHeight = (maxY - minY).coerceAtLeast(1f)
+		val fitZoom = min(canvasSize.width / (worldWidth * density), canvasSize.height / (worldHeight * density)) * 0.85f
+		zoom = fitZoom.coerceIn(0.35f, 2.5f)
+		val scale = zoom * density
+		val centerWorld = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
+		pan = Offset(canvasSize.width / 2f - centerWorld.x * scale, canvasSize.height / 2f - centerWorld.y * scale)
+	}
+
+	val zoomState = rememberUpdatedState(zoom)
+	val panState = rememberUpdatedState(pan)
+	val graphState = rememberUpdatedState(graph)
+
+	Column(modifier) {
+		Row(
+			Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			if (path.isNotEmpty()) {
+				GIconButton("ArrowLeft", "Voltar", size = 30, iconSize = 15, onClick = { onNavigate(path.dropLast(1)) })
+			}
+			Row(
+				Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(4.dp),
+			) {
+				GChip(text = "Raiz", selected = path.isEmpty(), onClick = { onNavigate(emptyList()) })
+				path.forEachIndexed { index, segment ->
+					GText("/", color = GodotColors.textDim, size = 10)
+					GChip(text = segment, selected = index == path.lastIndex, onClick = { onNavigate(path.take(index + 1)) })
+				}
+			}
+			GIconButton("ZoomOut", "Diminuir zoom", size = 28, iconSize = 13, onClick = { zoom = (zoom / 1.2f).coerceIn(0.25f, 3f) })
+			GIconButton("ZoomIn", "Aumentar zoom", size = 28, iconSize = 13, onClick = { zoom = (zoom * 1.2f).coerceIn(0.25f, 3f) })
+			GIconButton("Add", "Adicionar nó", size = 30, iconSize = 15, selected = true, onClick = { showAdd = true })
+		}
+		GDivider()
+		Box(Modifier.weight(1f).fillMaxWidth()) {
+			val scale = zoom * density
+			Canvas(
+				Modifier
+					.fillMaxSize()
+					.clipToBounds()
+					.background(GodotColors.base)
+					.onSizeChanged { canvasSize = it }
+					.pointerInput(graph.id, graph.path) {
+						awaitEachGesture {
+							val down = awaitFirstDown(requireUnconsumed = false)
+							val currentGraph = graphState.value ?: return@awaitEachGesture
+							val currentZoom = zoomState.value
+							val currentPan = panState.value
+							val currentScale = currentZoom * density
+							fun toWorld(point: Offset): Offset =
+								Offset((point.x - currentPan.x) / currentScale, (point.y - currentPan.y) / currentScale)
+							fun rectOf(name: String): Rect {
+								val graphNode = currentGraph.nodes.firstOrNull { it.name == name } ?: return Rect.Zero
+								val position = positions[name] ?: Offset(graphNode.x, graphNode.y)
+								return Rect(position, Size(graphNodeWidth, graphNodeHeight(graphNode.inputs.size)))
+							}
+							val startScreen = down.position
+							val startWorld = toWorld(startScreen)
+							val handleRadius = 24f / currentScale
+							var moved = false
+
+							val handleNode = currentGraph.nodes.firstOrNull { graphNode ->
+								if (graphNode.isEnd) {
+									return@firstOrNull false
+								}
+								val rect = rectOf(graphNode.name)
+								val handle = Offset(rect.right, rect.top + graphNodeHeader / 2f)
+								(handle - startWorld).getDistance() <= handleRadius
+							}
+							if (handleNode != null) {
+								var lastWorld = startWorld
+								while (true) {
+									val event = awaitPointerEvent()
+									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									lastWorld = toWorld(change.position)
+									if ((change.position - startScreen).getDistance() > 8f) {
+										moved = true
+									}
+									change.consume()
+									if (!change.pressed) {
+										break
+									}
+								}
+								if (moved) {
+									val target = currentGraph.nodes.firstOrNull { graphNode ->
+										graphNode.name != handleNode.name && !graphNode.isStart && rectOf(graphNode.name).contains(lastWorld)
+									}
+									if (target != null) {
+										val port = if (currentGraph.isBlendTree) {
+											val rect = rectOf(target.name)
+											var best = 0
+											var bestDistance = Float.MAX_VALUE
+											target.inputs.forEach { input ->
+												val handle = Offset(rect.left, rect.top + graphInputPortOffset(input.index))
+												val distance = (handle - lastWorld).getDistance()
+												if (distance < bestDistance) {
+													bestDistance = distance
+													best = input.index
+												}
+											}
+											best
+										} else {
+											-1
+										}
+										bridge?.connectAnimationGraph(currentGraph.id, currentGraph.path, handleNode.name, target.name, port)
+									}
+								}
+								return@awaitEachGesture
+							}
+
+							val hitNode = currentGraph.nodes.firstOrNull { rectOf(it.name).contains(startWorld) }
+							if (hitNode != null) {
+								val rect = rectOf(hitNode.name)
+								val grab = startWorld - rect.topLeft
+								while (true) {
+									val event = awaitPointerEvent()
+									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									if ((change.position - startScreen).getDistance() > 8f) {
+										moved = true
+									}
+									if (moved && !hitNode.isStart && !hitNode.isEnd) {
+										positions[hitNode.name] = toWorld(change.position) - grab
+									}
+									change.consume()
+									if (!change.pressed) {
+										break
+									}
+								}
+								if (moved) {
+									if (!hitNode.isStart && !hitNode.isEnd) {
+										positions[hitNode.name]?.let { position ->
+											bridge?.moveAnimationGraphNode(currentGraph.id, currentGraph.path, hitNode.name, position.x, position.y)
+										}
+									}
+								} else {
+									selectedNode = hitNode.name
+									selectedLink = null
+								}
+								return@awaitEachGesture
+							}
+
+							var hitLink: Int? = null
+							currentGraph.links.forEachIndexed { index, link ->
+								val fromNode = currentGraph.nodes.firstOrNull { it.name == link.from } ?: return@forEachIndexed
+								val toNode = currentGraph.nodes.firstOrNull { it.name == link.to } ?: return@forEachIndexed
+								val fromRect = rectOf(fromNode.name)
+								val toRect = rectOf(toNode.name)
+								val start = Offset(fromRect.right, fromRect.top + graphNodeHeader / 2f)
+								val end = if (currentGraph.isStateMachine) {
+									Offset(toRect.left, toRect.top + graphNodeHeader / 2f)
+								} else {
+									Offset(toRect.left, toRect.top + graphInputPortOffset(link.port))
+								}
+								if (graphDistanceToSegment(startWorld, start, end) <= 14f / currentScale) {
+									hitLink = index
+								}
+							}
+							if (hitLink != null) {
+								selectedLink = hitLink
+								selectedNode = null
+								return@awaitEachGesture
+							}
+
+							var previous = startScreen
+							while (true) {
+								val event = awaitPointerEvent()
+								val change = event.changes.firstOrNull { it.id == down.id } ?: break
+								val delta = change.position - previous
+								previous = change.position
+								if (delta.getDistance() > 0.5f) {
+									moved = true
+								}
+								pan = pan + delta
+								change.consume()
+								if (!change.pressed) {
+									break
+								}
+							}
+							if (!moved) {
+								selectedNode = null
+								selectedLink = null
+							}
+						}
+					},
+			) {
+				drawGraph(
+					graph = graph,
+					positions = positions,
+					scale = scale,
+					pan = pan,
+					selectedNode = selectedNode,
+					selectedLink = selectedLink,
+					textMeasurer = textMeasurer,
+					zoom = zoom,
+				)
+			}
+		}
+
+		val selectedNodeInfo = selectedNode?.let { name -> graph.nodes.firstOrNull { it.name == name } }
+		val selectedLinkInfo = selectedLink?.let { index -> graph.links.getOrNull(index) }
+		if (selectedNodeInfo != null) {
+			Row(
+				Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp).horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText(selectedNodeInfo.caption.ifEmpty { selectedNodeInfo.name }, color = GodotColors.accentBright, size = 12, maxLines = 1)
+				GText(graphTypeLabel(selectedNodeInfo.type), color = GodotColors.textDim, size = 9, family = FontFamily.Monospace)
+				if (!selectedNodeInfo.isEnd) {
+					GButton("Conectar", icon = "Curve2D", height = 30, selected = true, enabled = !selectedNodeInfo.isOutput, onClick = { connectSource = selectedNodeInfo.name })
+				}
+				if (selectedNodeInfo.canEnter) {
+					GButton(
+						"Entrar",
+						icon = "Folder",
+						height = 30,
+						onClick = {
+							selectedNode = null
+							selectedLink = null
+							onNavigate(path + selectedNodeInfo.name)
+						},
+					)
+				}
+				if (selectedNodeInfo.type == "AnimationNodeAnimation") {
+					GButton("Animação", icon = "Animation", height = 30, onClick = { animationTarget = selectedNodeInfo.name })
+				}
+				if (!selectedNodeInfo.isStart && !selectedNodeInfo.isEnd && !selectedNodeInfo.isOutput) {
+					GButton("Renomear", icon = "Edit", height = 30, onClick = { renameTarget = selectedNodeInfo.name })
+					GButton("Excluir", icon = "Close", height = 30, danger = true, onClick = { deleteTarget = selectedNodeInfo.name })
+				}
+			}
+		} else if (selectedLinkInfo != null) {
+			Row(
+				Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp).horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GodotIcon("Animation", Modifier.size(13.dp), 0.8f)
+				GText("${selectedLinkInfo.from} → ${selectedLinkInfo.to}", color = GodotColors.accentBright, size = 11, family = FontFamily.Monospace)
+				if (graph.isStateMachine) {
+					GButton("Editar transição", icon = "Edit", height = 30, onClick = { transitionTarget = selectedLink })
+				}
+				GButton(
+					"Remover",
+					icon = "Close",
+					height = 30,
+					danger = true,
+					onClick = {
+						bridge?.disconnectAnimationGraph(graph.id, graph.path, selectedLinkInfo.from, selectedLinkInfo.to, selectedLinkInfo.port)
+						selectedLink = null
+					},
+				)
+			}
+		} else {
+			Row(
+				Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText("Arraste um nó para mover, puxe do círculo direito para conectar.", color = GodotColors.textDim, size = 10, maxLines = 1, overflow = TextOverflow.Ellipsis)
+			}
+		}
+	}
+
+	if (showAdd) {
+		GraphAddNodeDialog(
+			graph = graph,
+			onDismiss = { showAdd = false },
+			onAdd = { type, name, animation ->
+				val scale = zoom * density
+				val center = if (canvasSize.width > 0 && canvasSize.height > 0) {
+					Offset((canvasSize.width / 2f - pan.x) / scale, (canvasSize.height / 2f - pan.y) / scale)
+				} else {
+					Offset(240f, 140f)
+				}
+				bridge?.addAnimationGraphNode(graph.id, graph.path, type, name, center.x, center.y, animation, selectedNode.orEmpty())
+				showAdd = false
+			},
+		)
+	}
+	connectSource?.let { source ->
+		GraphConnectDialog(
+			graph = graph,
+			source = source,
+			onDismiss = { connectSource = null },
+			onConnect = { target, port ->
+				bridge?.connectAnimationGraph(graph.id, graph.path, source, target, port)
+				connectSource = null
+			},
+		)
+	}
+	renameTarget?.let { target ->
+		TextDialog(
+			title = "Renomear nó",
+			label = "Novo nome",
+			initial = target,
+			onDismiss = { renameTarget = null },
+			onConfirm = { newName ->
+				bridge?.renameAnimationGraphNode(graph.id, graph.path, target, newName.trim())
+				renameTarget = null
+			},
+		)
+	}
+	deleteTarget?.let { target ->
+		ConfirmDialog(
+			title = "Excluir nó",
+			message = "Excluir \"$target\" do grafo? Conexões ligadas a ele também serão removidas.",
+			confirm = "Excluir",
+			onDismiss = { deleteTarget = null },
+			onConfirm = {
+				bridge?.removeAnimationGraphNode(graph.id, graph.path, target)
+				selectedNode = null
+				selectedLink = null
+				deleteTarget = null
+			},
+		)
+	}
+	animationTarget?.let { target ->
+		val current = graph.nodes.firstOrNull { it.name == target }?.animation.orEmpty()
+		GraphAnimationDialog(
+			animations = graph.animations,
+			nodeName = target,
+			current = current,
+			onDismiss = { animationTarget = null },
+			onPick = { animation ->
+				bridge?.setAnimationGraphNodeAnimation(graph.id, graph.path, target, animation)
+				animationTarget = null
+			},
+		)
+	}
+	transitionTarget?.let { index ->
+		val link = graph.links.getOrNull(index)
+		if (link != null) {
+			GraphTransitionDialog(
+				link = link,
+				onDismiss = { transitionTarget = null },
+				onSave = { switchMode, advanceMode, condition, expression, xfade, priority ->
+					bridge?.setAnimationGraphTransition(graph.id, graph.path, link.from, link.to, switchMode, advanceMode, condition, expression, xfade, priority)
+					transitionTarget = null
+				},
+			)
+		}
+	}
+}
+
+private fun DrawScope.drawGraph(
+	graph: AnimationGraph,
+	positions: Map<String, Offset>,
+	scale: Float,
+	pan: Offset,
+	selectedNode: String?,
+	selectedLink: Int?,
+	textMeasurer: androidx.compose.ui.text.TextMeasurer,
+	zoom: Float,
+) {
+	fun toScreen(point: Offset): Offset = Offset(point.x * scale + pan.x, point.y * scale + pan.y)
+	fun rectOf(name: String): Rect {
+		val graphNode = graph.nodes.firstOrNull { it.name == name } ?: return Rect.Zero
+		val position = positions[name] ?: Offset(graphNode.x, graphNode.y)
+		return Rect(position, Size(graphNodeWidth, graphNodeHeight(graphNode.inputs.size)))
+	}
+
+	graph.links.forEachIndexed { index, link ->
+		val fromNode = graph.nodes.firstOrNull { it.name == link.from } ?: return@forEachIndexed
+		val toNode = graph.nodes.firstOrNull { it.name == link.to } ?: return@forEachIndexed
+		val fromRect = rectOf(fromNode.name)
+		val toRect = rectOf(toNode.name)
+		val start = toScreen(Offset(fromRect.right, fromRect.top + graphNodeHeader / 2f))
+		val end = toScreen(
+			if (graph.isStateMachine) {
+				Offset(toRect.left, toRect.top + graphNodeHeader / 2f)
+			} else {
+				Offset(toRect.left, toRect.top + graphInputPortOffset(link.port))
+			},
+		)
+		val control = max(48f * scale, abs(end.x - start.x) * 0.5f)
+		val path = Path().apply {
+			moveTo(start.x, start.y)
+			cubicTo(start.x + control, start.y, end.x - control, end.y, end.x, end.y)
+		}
+		val color = if (index == selectedLink) GodotColors.accentBright else GodotColors.accent.copy(alpha = 0.75f)
+		drawPath(path, color = color, style = Stroke(width = if (index == selectedLink) 3f * scale else 1.8f * scale))
+		drawCircle(color = color, radius = if (index == selectedLink) 4f * scale else 3f * scale, center = end)
+	}
+
+	graph.nodes.forEach { graphNode ->
+		val position = positions[graphNode.name] ?: Offset(graphNode.x, graphNode.y)
+		val height = graphNodeHeight(graphNode.inputs.size)
+		val topLeft = toScreen(position)
+		val size = Size(graphNodeWidth * scale, height * scale)
+		val selected = graphNode.name == selectedNode
+		val corner = CornerRadius(8f * scale, 8f * scale)
+		val bodyColor = when {
+			graphNode.isStart -> Color(0xFF1E3A2A)
+			graphNode.isEnd -> Color(0xFF3A1E1E)
+			graphNode.isOutput -> Color(0xFF1E2A3A)
+			else -> GodotColors.surface
+		}
+		drawRoundRect(color = bodyColor, topLeft = topLeft, size = size, cornerRadius = corner)
+		drawRoundRect(
+			color = if (graphNode.isStart || graphNode.isEnd) GodotColors.surfaceHi else GodotColors.surfaceLow,
+			topLeft = topLeft,
+			size = Size(size.width, graphNodeHeader * scale),
+			cornerRadius = corner,
+		)
+		drawRoundRect(
+			color = when {
+				selected -> GodotColors.accentBright
+				graphNode.isStart -> Color(0xFF57C27A)
+				graphNode.isEnd -> Color(0xFFC25757)
+				else -> GodotColors.borderLight
+			},
+			topLeft = topLeft,
+			size = size,
+			cornerRadius = corner,
+			style = Stroke(width = if (selected) 2.4f * scale else 1.2f * scale),
+		)
+		val titleStyle = TextStyle(color = GodotColors.text, fontSize = (11f * zoom).sp, fontWeight = FontWeight.SemiBold)
+		val captionStyle = TextStyle(color = GodotColors.textDim, fontSize = (8.5f * zoom).sp, fontFamily = FontFamily.Monospace)
+		val title = textMeasurer.measure(AnnotatedString(graphNode.caption.ifEmpty { graphNode.name }), titleStyle)
+		drawText(title, topLeft = Offset(topLeft.x + 10f * scale, topLeft.y + 5f * scale))
+		val subtitle = if (graphNode.animation.isNotEmpty()) graphNode.animation else graphTypeLabel(graphNode.type)
+		val caption = textMeasurer.measure(AnnotatedString(subtitle), captionStyle)
+		drawText(caption, topLeft = Offset(topLeft.x + 10f * scale, topLeft.y + (graphNodeHeader - 12f) * scale))
+
+		val handleColor = GodotColors.accentBright
+		if (!graphNode.isStart && !graphNode.isOutput) {
+			drawCircle(color = handleColor, radius = 6f * scale, center = Offset(topLeft.x, topLeft.y + graphNodeHeader / 2f * scale))
+		}
+		if (!graphNode.isEnd) {
+			drawCircle(color = handleColor, radius = 6f * scale, center = Offset(topLeft.x + size.width, topLeft.y + graphNodeHeader / 2f * scale))
+		}
+		if (graph.isBlendTree) {
+			graphNode.inputs.forEach { input ->
+				val center = Offset(topLeft.x, topLeft.y + graphInputPortOffset(input.index) * scale)
+				drawCircle(color = GodotColors.accentDim, radius = 5f * scale, center = center)
+			}
+		}
+	}
+}
+
+@Composable
+private fun GraphAddNodeDialog(
+	graph: AnimationGraph,
+	onDismiss: () -> Unit,
+	onAdd: (type: String, name: String, animation: String) -> Unit,
+) {
+	var type by remember { mutableStateOf(graph.allowedTypes.firstOrNull() ?: "AnimationNodeAnimation") }
+	var name by remember { mutableStateOf("") }
+	var animation by remember { mutableStateOf(graph.animations.firstOrNull() ?: "") }
+	GDialog("Adicionar nó", onDismiss) {
+		Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			GText("Tipo", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				graph.allowedTypes.forEach { candidate ->
+					GChip(text = graphTypeLabel(candidate), selected = candidate == type, onClick = { type = candidate })
+				}
+			}
+			GTextField(
+				value = name,
+				onValueChange = { name = it },
+				placeholder = graphTypeLabel(type),
+				modifier = Modifier.fillMaxWidth(),
+			)
+			if (type == "AnimationNodeAnimation") {
+				GText("Animação", color = GodotColors.textDim, size = 10)
+				if (graph.animations.isEmpty()) {
+					GText("Nenhuma animação disponível no AnimationTree.", color = GodotColors.textDim, size = 10)
+				} else {
+					Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						graph.animations.forEach { candidate ->
+							GChip(text = candidate, selected = candidate == animation, onClick = { animation = candidate })
+						}
+					}
+				}
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Criar",
+					selected = true,
+					enabled = if (type == "AnimationNodeAnimation") graph.animations.isNotEmpty() && animation.isNotEmpty() else true,
+					onClick = { onAdd(type, name.trim(), if (type == "AnimationNodeAnimation") animation else "") },
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun GraphConnectDialog(
+	graph: AnimationGraph,
+	source: String,
+	onDismiss: () -> Unit,
+	onConnect: (to: String, port: Int) -> Unit,
+) {
+	val targets = graph.nodes.filter { it.name != source && !it.isStart }
+	GDialog("Conectar a partir de $source", onDismiss) {
+		Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			if (targets.isEmpty()) {
+				GText("Nenhum destino disponível.", color = GodotColors.textDim, size = 12)
+			}
+			targets.forEach { target ->
+				Column(
+					Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(8.dp),
+					verticalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					GText(target.caption.ifEmpty { target.name }, size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					if (graph.isBlendTree) {
+						if (target.inputs.isEmpty()) {
+							GText("Sem entradas.", color = GodotColors.textDim, size = 10)
+						} else {
+							Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+								target.inputs.forEach { input ->
+									GChip(text = input.name.ifEmpty { "in ${input.index}" }, selected = false, onClick = { onConnect(target.name, input.index) })
+								}
+							}
+						}
+					} else {
+						GButton("Conectar → ${target.name}", height = 28, selected = true, onClick = { onConnect(target.name, -1) })
+					}
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun GraphAnimationDialog(
+	animations: List<String>,
+	nodeName: String,
+	current: String,
+	onDismiss: () -> Unit,
+	onPick: (String) -> Unit,
+) {
+	var text by remember { mutableStateOf(current) }
+	GDialog("Animação de $nodeName", onDismiss) {
+		Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			if (animations.isNotEmpty()) {
+				Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					animations.forEach { candidate ->
+						GChip(text = candidate, selected = candidate == text, onClick = { text = candidate })
+					}
+				}
+			}
+			GTextField(value = text, onValueChange = { text = it }, placeholder = "Nome da animação", modifier = Modifier.fillMaxWidth())
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton("OK", selected = true, enabled = text.isNotBlank(), onClick = { onPick(text) })
+			}
+		}
+	}
+}
+
+@Composable
+private fun GraphTransitionDialog(
+	link: AnimationGraphLink,
+	onDismiss: () -> Unit,
+	onSave: (switchMode: Int, advanceMode: Int, condition: String, expression: String, xfade: Float, priority: Int) -> Unit,
+) {
+	var switchMode by remember { mutableIntStateOf(link.switchMode) }
+	var advanceMode by remember { mutableIntStateOf(link.advanceMode) }
+	var condition by remember { mutableStateOf(link.advanceCondition) }
+	var expression by remember { mutableStateOf(link.advanceExpression) }
+	var xfade by remember { mutableStateOf(link.xfade.toString()) }
+	var priority by remember { mutableStateOf(link.priority.toString()) }
+	GDialog("Transição ${link.from} → ${link.to}", onDismiss) {
+		Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+			GText("Avanço", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				GChip(text = "Desativado", selected = advanceMode == 0, onClick = { advanceMode = 0 })
+				GChip(text = "Ativado", selected = advanceMode == 1, onClick = { advanceMode = 1 })
+				GChip(text = "Automático", selected = advanceMode == 2, onClick = { advanceMode = 2 })
+			}
+			GText("Troca", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				GChip(text = "Imediato", selected = switchMode == 0, onClick = { switchMode = 0 })
+				GChip(text = "Sincronizar", selected = switchMode == 1, onClick = { switchMode = 1 })
+				GChip(text = "No fim", selected = switchMode == 2, onClick = { switchMode = 2 })
+			}
+			GTextField(value = condition, onValueChange = { condition = it }, placeholder = "Condição (ex.: is_running)", modifier = Modifier.fillMaxWidth())
+			GTextField(value = expression, onValueChange = { expression = it }, placeholder = "Expressão de avanço", modifier = Modifier.fillMaxWidth())
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GTextField(
+					value = xfade,
+					onValueChange = { xfade = it },
+					modifier = Modifier.weight(1f),
+					placeholder = "Crossfade (s)",
+					keyboardType = KeyboardType.Number,
+				)
+				GTextField(
+					value = priority,
+					onValueChange = { priority = it },
+					modifier = Modifier.weight(1f),
+					placeholder = "Prioridade",
+					keyboardType = KeyboardType.Number,
+				)
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Salvar",
+					selected = true,
+					onClick = {
+						onSave(
+							switchMode,
+							advanceMode,
+							condition.trim(),
+							expression.trim(),
+							xfade.replace(",", ".").toFloatOrNull() ?: link.xfade,
+							priority.toIntOrNull() ?: link.priority,
+						)
+					},
 				)
 			}
 		}

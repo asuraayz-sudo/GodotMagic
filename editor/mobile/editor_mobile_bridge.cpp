@@ -1169,6 +1169,67 @@ void EditorMobileBridge::_send_dock_generic(const String &p_id) {
 	_emit_event(event);
 }
 
+static Ref<AnimationNode> _resolve_animation_graph(AnimationTree *p_tree, const Array &p_path) {
+	Ref<AnimationNode> node = p_tree->get_root_animation_node();
+	for (int i = 0; i < p_path.size(); i++) {
+		if (node.is_null()) {
+			return node;
+		}
+		const StringName key = String(p_path[i]);
+		if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(node.ptr())) {
+			node = state_machine->get_node(key);
+		} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(node.ptr())) {
+			node = blend_tree->get_node(key);
+		} else {
+			return Ref<AnimationNode>();
+		}
+	}
+	return node;
+}
+
+static Array _animation_graph_allowed_types(bool p_state_machine) {
+	Array types;
+	if (p_state_machine) {
+		types.push_back("AnimationNodeStateMachine");
+		types.push_back("AnimationNodeBlendTree");
+		types.push_back("AnimationNodeBlendSpace1D");
+		types.push_back("AnimationNodeBlendSpace2D");
+	} else {
+		static const char *blend_types[] = {
+			"AnimationNodeAnimation",
+			"AnimationNodeOneShot",
+			"AnimationNodeAdd2",
+			"AnimationNodeAdd3",
+			"AnimationNodeBlend2",
+			"AnimationNodeBlend3",
+			"AnimationNodeSub2",
+			"AnimationNodeTimeSeek",
+			"AnimationNodeTimeScale",
+			"AnimationNodeTransition",
+			"AnimationNodeBlendTree",
+			"AnimationNodeBlendSpace1D",
+			"AnimationNodeBlendSpace2D",
+			"AnimationNodeStateMachine",
+		};
+		for (const char *type : blend_types) {
+			types.push_back(String(type));
+		}
+	}
+	return types;
+}
+
+static Array _animation_graph_path_from_command(const Dictionary &p_command) {
+	Array path;
+	const String raw = p_command.get("graph_path", "");
+	if (!raw.is_empty()) {
+		const Vector<String> parts = raw.split("\n");
+		for (int i = 0; i < parts.size(); i++) {
+			path.push_back(parts[i]);
+		}
+	}
+	return path;
+}
+
 static void _fill_animation_tree_info(AnimationTree *p_tree, Dictionary &r_item) {
 	Ref<AnimationRootNode> root_node = p_tree->get_root_animation_node();
 	r_item["root_type"] = root_node.is_valid() ? root_node->get_class() : String();
@@ -1325,6 +1386,148 @@ void EditorMobileBridge::_send_animation() {
 	Dictionary event;
 	event["type"] = "animation";
 	event["items"] = items;
+	_emit_event(event);
+}
+
+void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &p_path) {
+	AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(p_id));
+	if (!tree) {
+		return;
+	}
+	Ref<AnimationNode> graph = _resolve_animation_graph(tree, p_path);
+	AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr());
+	AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr());
+	const bool is_state_machine = state_machine != nullptr;
+	const bool is_blend_tree = blend_tree != nullptr;
+
+	Dictionary event;
+	event["type"] = "animation_graph";
+	event["id"] = p_id;
+	event["path"] = p_path;
+	event["root_type"] = graph.is_valid() ? graph->get_class() : String();
+	event["is_state_machine"] = is_state_machine;
+	event["is_blend_tree"] = is_blend_tree;
+	event["can_edit"] = is_state_machine || is_blend_tree;
+	event["has_parent"] = p_path.size() > 0;
+	event["allowed_types"] = _animation_graph_allowed_types(is_state_machine);
+
+	LocalVector<StringName> animation_names;
+	tree->get_animation_list(&animation_names);
+	Array animations;
+	for (const StringName &animation_name : animation_names) {
+		animations.push_back(String(animation_name));
+	}
+	event["animations"] = animations;
+
+	Array nodes;
+	Array links;
+
+	if (is_state_machine) {
+		for (const StringName &state_name : state_machine->get_node_list()) {
+			Ref<AnimationNode> state_node = state_machine->get_node(state_name);
+			const Vector2 position = state_machine->get_node_position(state_name);
+			Dictionary entry;
+			entry["name"] = String(state_name);
+			entry["type"] = state_node.is_valid() ? state_node->get_class() : String();
+			entry["caption"] = state_node.is_valid() ? state_node->get_caption() : String();
+			entry["x"] = position.x;
+			entry["y"] = position.y;
+			entry["is_start"] = state_name == SNAME("Start");
+			entry["is_end"] = state_name == SNAME("End");
+			entry["is_output"] = false;
+			entry["can_enter"] = state_node.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(state_node.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(state_node.ptr()) != nullptr);
+			String animation_name;
+			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(state_node.ptr())) {
+				animation_name = String(animation_node->get_animation());
+			}
+			entry["animation"] = animation_name;
+			entry["inputs"] = Array();
+			nodes.push_back(entry);
+		}
+		for (int i = 0; i < state_machine->get_transition_count(); i++) {
+			Ref<AnimationNodeStateMachineTransition> transition = state_machine->get_transition(i);
+			Dictionary entry;
+			entry["from"] = String(state_machine->get_transition_from(i));
+			entry["to"] = String(state_machine->get_transition_to(i));
+			entry["port"] = -1;
+			entry["switch_mode"] = transition.is_valid() ? int(transition->get_switch_mode()) : 0;
+			entry["advance_mode"] = transition.is_valid() ? int(transition->get_advance_mode()) : 0;
+			entry["advance_condition"] = transition.is_valid() ? String(transition->get_advance_condition_name()) : String();
+			entry["advance_expression"] = transition.is_valid() ? transition->get_advance_expression() : String();
+			entry["xfade"] = transition.is_valid() ? transition->get_xfade_time() : 0.0;
+			entry["priority"] = transition.is_valid() ? transition->get_priority() : 1;
+			links.push_back(entry);
+		}
+	} else if (is_blend_tree) {
+		for (const StringName &node_name : blend_tree->get_node_list()) {
+			Ref<AnimationNode> child = blend_tree->get_node(node_name);
+			const Vector2 position = blend_tree->get_node_position(node_name);
+			Dictionary entry;
+			entry["name"] = String(node_name);
+			entry["type"] = child.is_valid() ? child->get_class() : String();
+			entry["caption"] = child.is_valid() ? child->get_caption() : String();
+			entry["x"] = position.x;
+			entry["y"] = position.y;
+			entry["is_start"] = false;
+			entry["is_end"] = false;
+			entry["is_output"] = node_name == SNAME("output");
+			entry["can_enter"] = child.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(child.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(child.ptr()) != nullptr);
+			String animation_name;
+			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(child.ptr())) {
+				animation_name = String(animation_node->get_animation());
+			}
+			entry["animation"] = animation_name;
+			Array inputs;
+			if (child.is_valid()) {
+				for (int i = 0; i < child->get_input_count(); i++) {
+					Dictionary port_entry;
+					port_entry["name"] = child->get_input_name(i);
+					port_entry["index"] = i;
+					port_entry["connected_from"] = String();
+					inputs.push_back(port_entry);
+				}
+			}
+			entry["inputs"] = inputs;
+			nodes.push_back(entry);
+		}
+		LocalVector<AnimationNodeBlendTree::NodeConnection> connections;
+		blend_tree->get_node_connections(&connections);
+		for (const AnimationNodeBlendTree::NodeConnection &connection : connections) {
+			Dictionary entry;
+			entry["from"] = String(connection.output_node);
+			entry["to"] = String(connection.input_node);
+			entry["port"] = connection.input_index;
+			entry["switch_mode"] = 0;
+			entry["advance_mode"] = 0;
+			entry["advance_condition"] = String();
+			entry["advance_expression"] = String();
+			entry["xfade"] = 0.0;
+			entry["priority"] = 1;
+			links.push_back(entry);
+		}
+		for (int i = 0; i < links.size(); i++) {
+			const Dictionary link = links[i];
+			const String to_name = link["to"];
+			const int port_index = int(link["port"]);
+			for (int j = 0; j < nodes.size(); j++) {
+				Dictionary node_entry = nodes[j];
+				if (String(node_entry["name"]) != to_name) {
+					continue;
+				}
+				Array inputs = node_entry["inputs"];
+				if (port_index >= 0 && port_index < inputs.size()) {
+					Dictionary port_entry = inputs[port_index];
+					port_entry["connected_from"] = link["from"];
+					inputs[port_index] = port_entry;
+					node_entry["inputs"] = inputs;
+					nodes[j] = node_entry;
+				}
+			}
+		}
+	}
+
+	event["nodes"] = nodes;
+	event["links"] = links;
 	_emit_event(event);
 }
 
@@ -2347,6 +2550,211 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			}
 			_send_animation();
 			_send_animation_position(path);
+		}
+	} else if (cmd == "animation_graph") {
+		_send_animation_graph(path, _animation_graph_path_from_command(p_command));
+	} else if (cmd == "animation_tree_add_node") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String type = p_command.get("type", "");
+			String node_name = String(p_command.get("name", "")).strip_edges();
+			const float pos_x = String(p_command.get("x", "0")).to_float();
+			const float pos_y = String(p_command.get("y", "0")).to_float();
+			if (graph.is_valid() && !type.is_empty()) {
+				Object *object = ClassDB::instantiate(type);
+				AnimationNode *animation_node = Object::cast_to<AnimationNode>(object);
+				if (animation_node) {
+					Ref<AnimationNode> new_node = Ref<AnimationNode>(animation_node);
+					if (AnimationNodeAnimation *anim_node = Object::cast_to<AnimationNodeAnimation>(animation_node)) {
+						anim_node->set_animation(StringName(p_command.get("animation", "")));
+					}
+					if (node_name.is_empty()) {
+						node_name = type.replace_first("AnimationNode", "");
+					}
+					if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+						int base = 1;
+						String final_name = node_name;
+						while (state_machine->has_node(final_name)) {
+							base++;
+							final_name = node_name + " " + itos(base);
+						}
+						state_machine->add_node(StringName(final_name), new_node, Vector2(pos_x, pos_y));
+						String from_name = p_command.get("from", "");
+						if (from_name.is_empty()) {
+							from_name = "Start";
+						}
+						if (from_name != final_name && from_name != "End" && final_name != "Start" && !state_machine->has_transition(StringName(from_name), StringName(final_name))) {
+							Ref<AnimationNodeStateMachineTransition> transition;
+							transition.instantiate();
+							state_machine->add_transition(StringName(from_name), StringName(final_name), transition);
+						}
+					} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+						if (!Object::cast_to<AnimationNodeOutput>(animation_node)) {
+							int base = 1;
+							String final_name = node_name;
+							while (blend_tree->has_node(final_name)) {
+								base++;
+								final_name = node_name + " " + itos(base);
+							}
+							blend_tree->add_node(StringName(final_name), new_node, Vector2(pos_x, pos_y));
+						}
+					}
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			}
+		}
+	} else if (cmd == "animation_tree_remove_node") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String node_name = String(p_command.get("name", ""));
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				if (node_name != "Start" && node_name != "End" && state_machine->has_node(node_name)) {
+					state_machine->remove_node(StringName(node_name));
+				}
+			} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+				if (node_name != "output" && blend_tree->has_node(node_name)) {
+					blend_tree->remove_node(StringName(node_name));
+				}
+			}
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_graph(path, graph_path);
+			_send_animation();
+		}
+	} else if (cmd == "animation_tree_connect") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String from_name = p_command.get("from", "");
+			const String to_name = p_command.get("to", "");
+			const int port_index = String(p_command.get("port", "-1")).to_int();
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				if (!from_name.is_empty() && !to_name.is_empty() && from_name != "End" && to_name != "Start" && from_name != to_name && state_machine->has_node(from_name) && state_machine->has_node(to_name) && !state_machine->has_transition(StringName(from_name), StringName(to_name))) {
+					Ref<AnimationNodeStateMachineTransition> transition;
+					transition.instantiate();
+					state_machine->add_transition(StringName(from_name), StringName(to_name), transition);
+				}
+			} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+				if (port_index >= 0 && blend_tree->has_node(from_name) && blend_tree->has_node(to_name)) {
+					blend_tree->connect_node(StringName(to_name), port_index, StringName(from_name));
+				}
+			}
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_graph(path, graph_path);
+			_send_animation();
+		}
+	} else if (cmd == "animation_tree_disconnect") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String from_name = p_command.get("from", "");
+			const String to_name = p_command.get("to", "");
+			const int port_index = String(p_command.get("port", "-1")).to_int();
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				state_machine->remove_transition(StringName(from_name), StringName(to_name));
+			} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+				if (port_index >= 0) {
+					blend_tree->disconnect_node(StringName(to_name), port_index);
+				}
+			}
+			editor_interface->mark_scene_as_unsaved();
+			_send_animation_graph(path, graph_path);
+			_send_animation();
+		}
+	} else if (cmd == "animation_tree_move_node") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String node_name = p_command.get("name", "");
+			const float pos_x = String(p_command.get("x", "0")).to_float();
+			const float pos_y = String(p_command.get("y", "0")).to_float();
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				if (state_machine->has_node(node_name)) {
+					state_machine->set_node_position(StringName(node_name), Vector2(pos_x, pos_y));
+				}
+			} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+				if (blend_tree->has_node(node_name)) {
+					blend_tree->set_node_position(StringName(node_name), Vector2(pos_x, pos_y));
+				}
+			}
+			editor_interface->mark_scene_as_unsaved();
+		}
+	} else if (cmd == "animation_tree_rename_node") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String old_name = p_command.get("old", "");
+			const String new_name = String(p_command.get("new", "")).strip_edges();
+			if (!old_name.is_empty() && !new_name.is_empty() && old_name != new_name) {
+				if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+					if (old_name != "Start" && old_name != "End" && !state_machine->has_node(new_name)) {
+						state_machine->rename_node(StringName(old_name), StringName(new_name));
+					}
+				} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+					if (old_name != "output" && !blend_tree->has_node(new_name)) {
+						blend_tree->rename_node(StringName(old_name), StringName(new_name));
+					}
+				}
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_graph(path, graph_path);
+				_send_animation();
+			}
+		}
+	} else if (cmd == "animation_tree_set_transition") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				const String from_name = p_command.get("from", "");
+				const String to_name = p_command.get("to", "");
+				for (int i = 0; i < state_machine->get_transition_count(); i++) {
+					if (String(state_machine->get_transition_from(i)) != from_name || String(state_machine->get_transition_to(i)) != to_name) {
+						continue;
+					}
+					Ref<AnimationNodeStateMachineTransition> transition = state_machine->get_transition(i);
+					if (transition.is_valid()) {
+						transition->set_switch_mode(AnimationNodeStateMachineTransition::SwitchMode(String(p_command.get("switch_mode", "0")).to_int()));
+						transition->set_advance_mode(AnimationNodeStateMachineTransition::AdvanceMode(String(p_command.get("advance_mode", "1")).to_int()));
+						transition->set_advance_condition(StringName(p_command.get("advance_condition", "")));
+						transition->set_advance_expression(String(p_command.get("advance_expression", "")));
+						transition->set_xfade_time(String(p_command.get("xfade", "0")).to_float());
+						transition->set_priority(String(p_command.get("priority", "1")).to_int());
+					}
+					break;
+				}
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_graph(path, graph_path);
+				_send_animation();
+			}
+		}
+	} else if (cmd == "animation_tree_set_animation") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String node_name = p_command.get("name", "");
+			Ref<AnimationNode> target_node;
+			if (AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr())) {
+				target_node = state_machine->get_node(StringName(node_name));
+			} else if (AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr())) {
+				target_node = blend_tree->get_node(StringName(node_name));
+			}
+			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(target_node.ptr())) {
+				animation_node->set_animation(StringName(p_command.get("animation", "")));
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_graph(path, graph_path);
+				_send_animation();
+			}
 		}
 	} else if (cmd == "node_preview") {
 		_send_node_preview(value);
