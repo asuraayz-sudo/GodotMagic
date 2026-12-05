@@ -142,6 +142,35 @@ data class AnimationGraphLink(
 	val priority: Int,
 )
 
+data class AnimationBlendPoint(
+	val index: Int,
+	val x: Float,
+	val y: Float,
+	val name: String,
+	val animation: String,
+	val type: String,
+)
+
+data class AnimationBlendTriangle(val a: Int, val b: Int, val c: Int)
+
+data class AnimationBlendSpace(
+	val is2d: Boolean,
+	val minX: Float,
+	val minY: Float,
+	val maxX: Float,
+	val maxY: Float,
+	val snapX: Float,
+	val snapY: Float,
+	val blendMode: Int,
+	val syncMode: Int,
+	val cyclicLength: Float,
+	val xLabel: String,
+	val yLabel: String,
+	val autoTriangles: Boolean,
+	val points: List<AnimationBlendPoint>,
+	val triangles: List<AnimationBlendTriangle>,
+)
+
 data class AnimationGraph(
 	val id: String,
 	val path: List<String>,
@@ -155,6 +184,7 @@ data class AnimationGraph(
 	val allowedTypes: List<String>,
 	val animations: List<String>,
 	val rootCaption: String = "",
+	val blendSpace: AnimationBlendSpace? = null,
 )
 
 data class AnimationNodeInfo(
@@ -651,6 +681,80 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "name" to name, "animation" to animation),
 	)
 
+	fun addAnimationGraphPoint(
+		id: String,
+		path: List<String>,
+		animation: String,
+		name: String,
+		x: Float,
+		y: Float,
+	) = send(
+		"animation_tree_add_point",
+		"",
+		mapOf(
+			"path" to id,
+			"graph_path" to path.joinToString("\n"),
+			"animation" to animation,
+			"name" to name,
+			"x" to x.toString(),
+			"y" to y.toString(),
+		),
+	)
+
+	fun removeAnimationGraphPoint(id: String, path: List<String>, index: Int) = send(
+		"animation_tree_remove_point",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "index" to index.toString()),
+	)
+
+	fun moveAnimationGraphPoint(id: String, path: List<String>, index: Int, x: Float, y: Float) = send(
+		"animation_tree_move_point",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "index" to index.toString(), "x" to x.toString(), "y" to y.toString()),
+	)
+
+	fun setAnimationGraphPointAnimation(id: String, path: List<String>, index: Int, animation: String) = send(
+		"animation_tree_set_point_animation",
+		"",
+		mapOf("path" to id, "graph_path" to path.joinToString("\n"), "index" to index.toString(), "animation" to animation),
+	)
+
+	fun setAnimationGraphBlendSpace(
+		id: String,
+		path: List<String>,
+		minX: Float,
+		minY: Float,
+		maxX: Float,
+		maxY: Float,
+		snapX: Float,
+		snapY: Float,
+		blendMode: Int,
+		syncMode: Int,
+		cyclicLength: Float,
+		xLabel: String,
+		yLabel: String,
+		autoTriangles: Boolean,
+	) = send(
+		"animation_tree_blend_space",
+		"",
+		mapOf(
+			"path" to id,
+			"graph_path" to path.joinToString("\n"),
+			"min_x" to minX.toString(),
+			"min_y" to minY.toString(),
+			"max_x" to maxX.toString(),
+			"max_y" to maxY.toString(),
+			"snap_x" to snapX.toString(),
+			"snap_y" to snapY.toString(),
+			"blend_mode" to blendMode.toString(),
+			"sync_mode" to syncMode.toString(),
+			"cyclic_length" to cyclicLength.toString(),
+			"x_label" to xLabel,
+			"y_label" to yLabel,
+			"auto_triangles" to autoTriangles.toString(),
+		),
+	)
+
 	fun seekAnimation(id: String, animation: String, time: Double) =
 		send("animation_seek", time.toString(), mapOf("path" to id, "animation" to animation))
 
@@ -1113,6 +1217,40 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					},
 					allowedTypes = json.optJSONArray("allowed_types").strings(),
 					animations = json.optJSONArray("animations").strings(),
+					blendSpace = json.optJSONObject("blend_space")?.let { space ->
+						AnimationBlendSpace(
+							is2d = space.optBoolean("is_2d"),
+							minX = space.optDouble("min_x").toFloat(),
+							minY = space.optDouble("min_y").toFloat(),
+							maxX = space.optDouble("max_x").toFloat(),
+							maxY = space.optDouble("max_y").toFloat(),
+							snapX = space.optDouble("snap_x").toFloat(),
+							snapY = space.optDouble("snap_y").toFloat(),
+							blendMode = space.optInt("blend_mode"),
+							syncMode = space.optInt("sync_mode"),
+							cyclicLength = space.optDouble("cyclic_length").toFloat(),
+							xLabel = space.optString("x_label"),
+							yLabel = space.optString("y_label"),
+							autoTriangles = space.optBoolean("auto_triangles", true),
+							points = space.optJSONArray("points").mapObjects { point ->
+								AnimationBlendPoint(
+									index = point.optInt("index"),
+									x = point.optDouble("x").toFloat(),
+									y = point.optDouble("y").toFloat(),
+									name = point.optString("name"),
+									animation = point.optString("animation"),
+									type = point.optString("type"),
+								)
+							},
+							triangles = space.optJSONArray("triangles").mapObjects { triangle ->
+								AnimationBlendTriangle(
+									a = triangle.optInt("a"),
+									b = triangle.optInt("b"),
+									c = triangle.optInt("c"),
+								)
+							},
+						)
+					},
 				)
 			}
 			"node_preview" -> {

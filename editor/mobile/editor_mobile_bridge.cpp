@@ -49,6 +49,8 @@
 #include "scene/2d/tile_map_layer.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/3d/visual_instance_3d.h"
+#include "scene/animation/animation_blend_space_1d.h"
+#include "scene/animation/animation_blend_space_2d.h"
 #include "scene/animation/animation_blend_tree.h"
 #include "scene/animation/animation_node_state_machine.h"
 #include "scene/animation/animation_player.h"
@@ -1389,6 +1391,21 @@ void EditorMobileBridge::_send_animation() {
 	_emit_event(event);
 }
 
+static Dictionary _animation_blend_point_entry(const Ref<AnimationRootNode> &p_node, int p_index, const Vector2 &p_position, const StringName &p_name) {
+	Dictionary entry;
+	entry["index"] = p_index;
+	entry["x"] = p_position.x;
+	entry["y"] = p_position.y;
+	entry["name"] = String(p_name);
+	entry["type"] = p_node.is_valid() ? p_node->get_class() : String();
+	String animation_name;
+	if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(p_node.ptr())) {
+		animation_name = String(animation_node->get_animation());
+	}
+	entry["animation"] = animation_name;
+	return entry;
+}
+
 void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &p_path) {
 	AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(p_id));
 	if (!tree) {
@@ -1397,6 +1414,8 @@ void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &
 	Ref<AnimationNode> graph = _resolve_animation_graph(tree, p_path);
 	AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(graph.ptr());
 	AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(graph.ptr());
+	AnimationNodeBlendSpace2D *blend_space_2d = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr());
+	AnimationNodeBlendSpace1D *blend_space_1d = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr());
 	const bool is_state_machine = state_machine != nullptr;
 	const bool is_blend_tree = blend_tree != nullptr;
 
@@ -1407,9 +1426,12 @@ void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &
 	event["root_type"] = graph.is_valid() ? graph->get_class() : String();
 	event["is_state_machine"] = is_state_machine;
 	event["is_blend_tree"] = is_blend_tree;
-	event["can_edit"] = is_state_machine || is_blend_tree;
+	event["is_blend_space_2d"] = blend_space_2d != nullptr;
+	event["is_blend_space_1d"] = blend_space_1d != nullptr;
+	event["can_edit"] = is_state_machine || is_blend_tree || blend_space_2d != nullptr || blend_space_1d != nullptr;
 	event["has_parent"] = p_path.size() > 0;
 	event["allowed_types"] = _animation_graph_allowed_types(is_state_machine);
+
 
 	LocalVector<StringName> animation_names;
 	tree->get_animation_list(&animation_names);
@@ -1435,7 +1457,7 @@ void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &
 			entry["is_start"] = state_name == SNAME("Start");
 			entry["is_end"] = state_name == SNAME("End");
 			entry["is_output"] = false;
-			entry["can_enter"] = state_node.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(state_node.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(state_node.ptr()) != nullptr);
+			entry["can_enter"] = state_node.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(state_node.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(state_node.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendSpace2D>(state_node.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendSpace1D>(state_node.ptr()) != nullptr);
 			String animation_name;
 			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(state_node.ptr())) {
 				animation_name = String(animation_node->get_animation());
@@ -1471,7 +1493,7 @@ void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &
 			entry["is_start"] = false;
 			entry["is_end"] = false;
 			entry["is_output"] = node_name == SNAME("output");
-			entry["can_enter"] = child.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(child.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(child.ptr()) != nullptr);
+			entry["can_enter"] = child.is_valid() && (Object::cast_to<AnimationNodeStateMachine>(child.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendTree>(child.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendSpace2D>(child.ptr()) != nullptr || Object::cast_to<AnimationNodeBlendSpace1D>(child.ptr()) != nullptr);
 			String animation_name;
 			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(child.ptr())) {
 				animation_name = String(animation_node->get_animation());
@@ -1528,6 +1550,70 @@ void EditorMobileBridge::_send_animation_graph(const String &p_id, const Array &
 
 	event["nodes"] = nodes;
 	event["links"] = links;
+	if (blend_space_2d) {
+		Dictionary space;
+		space["is_2d"] = true;
+		const Vector2 min_space = blend_space_2d->get_min_space();
+		const Vector2 max_space = blend_space_2d->get_max_space();
+		const Vector2 snap = blend_space_2d->get_snap();
+		space["min_x"] = min_space.x;
+		space["min_y"] = min_space.y;
+		space["max_x"] = max_space.x;
+		space["max_y"] = max_space.y;
+		space["snap_x"] = snap.x;
+		space["snap_y"] = snap.y;
+		space["blend_mode"] = int(blend_space_2d->get_blend_mode());
+		space["sync_mode"] = int(blend_space_2d->get_sync_mode());
+		space["cyclic_length"] = blend_space_2d->get_cyclic_length();
+		space["x_label"] = blend_space_2d->get_x_label();
+		space["y_label"] = blend_space_2d->get_y_label();
+		space["auto_triangles"] = blend_space_2d->get_auto_triangles();
+		Array points;
+		for (int i = 0; i < blend_space_2d->get_blend_point_count(); i++) {
+			points.push_back(_animation_blend_point_entry(
+					blend_space_2d->get_blend_point_node(i),
+					i,
+					blend_space_2d->get_blend_point_position(i),
+					blend_space_2d->get_blend_point_name(i)));
+		}
+		space["points"] = points;
+		Array triangles;
+		for (int i = 0; i < blend_space_2d->get_triangle_count(); i++) {
+			Dictionary entry;
+			entry["a"] = blend_space_2d->get_triangle_point(i, 0);
+			entry["b"] = blend_space_2d->get_triangle_point(i, 1);
+			entry["c"] = blend_space_2d->get_triangle_point(i, 2);
+			triangles.push_back(entry);
+		}
+		space["triangles"] = triangles;
+		event["blend_space"] = space;
+	} else if (blend_space_1d) {
+		Dictionary space;
+		space["is_2d"] = false;
+		space["min_x"] = blend_space_1d->get_min_space();
+		space["min_y"] = 0.0;
+		space["max_x"] = blend_space_1d->get_max_space();
+		space["max_y"] = 0.0;
+		space["snap_x"] = blend_space_1d->get_snap();
+		space["snap_y"] = 0.0;
+		space["blend_mode"] = int(blend_space_1d->get_blend_mode());
+		space["sync_mode"] = int(blend_space_1d->get_sync_mode());
+		space["cyclic_length"] = blend_space_1d->get_cyclic_length();
+		space["x_label"] = blend_space_1d->get_value_label();
+		space["y_label"] = String();
+		space["auto_triangles"] = false;
+		Array points;
+		for (int i = 0; i < blend_space_1d->get_blend_point_count(); i++) {
+			points.push_back(_animation_blend_point_entry(
+					blend_space_1d->get_blend_point_node(i),
+					i,
+					Vector2(blend_space_1d->get_blend_point_position(i), 0.0f),
+					blend_space_1d->get_blend_point_name(i)));
+		}
+		space["points"] = points;
+		space["triangles"] = Array();
+		event["blend_space"] = space;
+	}
 	_emit_event(event);
 }
 
@@ -2751,6 +2837,175 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			}
 			if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(target_node.ptr())) {
 				animation_node->set_animation(StringName(p_command.get("animation", "")));
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_graph(path, graph_path);
+				_send_animation();
+			}
+		}
+	} else if (cmd == "animation_tree_add_point") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const String animation_name = String(p_command.get("animation", "")).strip_edges();
+			const String base_name = String(p_command.get("name", "")).strip_edges();
+			const float pos_x = String(p_command.get("x", "0")).to_float();
+			const float pos_y = String(p_command.get("y", "0")).to_float();
+			Ref<AnimationNodeAnimation> point_node;
+			point_node.instantiate();
+			point_node->set_animation(StringName(animation_name));
+			if (AnimationNodeBlendSpace2D *blend_space = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr())) {
+				if (blend_space->get_blend_point_count() < 64) {
+					String point_name = base_name;
+					if (point_name.is_empty()) {
+						point_name = animation_name.is_empty() ? "Point" : animation_name;
+					}
+					const String stem = point_name;
+					int suffix = 1;
+					while (blend_space->find_blend_point_by_name(StringName(point_name)) >= 0) {
+						suffix++;
+						point_name = stem + " " + itos(suffix);
+					}
+					blend_space->add_blend_point(point_node, Vector2(pos_x, pos_y), -1, StringName(point_name));
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			} else if (AnimationNodeBlendSpace1D *blend_space = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr())) {
+				if (blend_space->get_blend_point_count() < 64) {
+					String point_name = base_name;
+					if (point_name.is_empty()) {
+						point_name = animation_name.is_empty() ? "Point" : animation_name;
+					}
+					const String stem = point_name;
+					int suffix = 1;
+					while (blend_space->find_blend_point_by_name(StringName(point_name)) >= 0) {
+						suffix++;
+						point_name = stem + " " + itos(suffix);
+					}
+					blend_space->add_blend_point(point_node, pos_x, -1, StringName(point_name));
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			}
+		}
+	} else if (cmd == "animation_tree_remove_point") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const int index = String(p_command.get("index", "-1")).to_int();
+			if (AnimationNodeBlendSpace2D *blend_space = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr())) {
+				if (index >= 0 && index < blend_space->get_blend_point_count()) {
+					blend_space->remove_blend_point(index);
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			} else if (AnimationNodeBlendSpace1D *blend_space = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr())) {
+				if (index >= 0 && index < blend_space->get_blend_point_count()) {
+					blend_space->remove_blend_point(index);
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			}
+		}
+	} else if (cmd == "animation_tree_move_point") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const int index = String(p_command.get("index", "-1")).to_int();
+			const float pos_x = String(p_command.get("x", "0")).to_float();
+			const float pos_y = String(p_command.get("y", "0")).to_float();
+			if (AnimationNodeBlendSpace2D *blend_space = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr())) {
+				if (index >= 0 && index < blend_space->get_blend_point_count()) {
+					blend_space->set_blend_point_position(index, Vector2(pos_x, pos_y));
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+				}
+			} else if (AnimationNodeBlendSpace1D *blend_space = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr())) {
+				if (index >= 0 && index < blend_space->get_blend_point_count()) {
+					blend_space->set_blend_point_position(index, pos_x);
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+				}
+			}
+		}
+	} else if (cmd == "animation_tree_set_point_animation") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const int index = String(p_command.get("index", "-1")).to_int();
+			const String animation_name = String(p_command.get("animation", "")).strip_edges();
+			Ref<AnimationRootNode> point_node;
+			if (AnimationNodeBlendSpace2D *space = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr())) {
+				if (index >= 0 && index < space->get_blend_point_count()) {
+					point_node = space->get_blend_point_node(index);
+					if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(point_node.ptr())) {
+						animation_node->set_animation(StringName(animation_name));
+					} else {
+						Ref<AnimationNodeAnimation> replacement;
+						replacement.instantiate();
+						replacement->set_animation(StringName(animation_name));
+						space->set_blend_point_node(index, replacement);
+					}
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			} else if (AnimationNodeBlendSpace1D *space = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr())) {
+				if (index >= 0 && index < space->get_blend_point_count()) {
+					point_node = space->get_blend_point_node(index);
+					if (AnimationNodeAnimation *animation_node = Object::cast_to<AnimationNodeAnimation>(point_node.ptr())) {
+						animation_node->set_animation(StringName(animation_name));
+					} else {
+						Ref<AnimationNodeAnimation> replacement;
+						replacement.instantiate();
+						replacement->set_animation(StringName(animation_name));
+						space->set_blend_point_node(index, replacement);
+					}
+					editor_interface->mark_scene_as_unsaved();
+					_send_animation_graph(path, graph_path);
+					_send_animation();
+				}
+			}
+		}
+	} else if (cmd == "animation_tree_blend_space") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			const Array graph_path = _animation_graph_path_from_command(p_command);
+			Ref<AnimationNode> graph = _resolve_animation_graph(tree, graph_path);
+			const int blend_mode = String(p_command.get("blend_mode", "0")).to_int();
+			const int sync_mode = String(p_command.get("sync_mode", "0")).to_int();
+			const double cyclic_length = String(p_command.get("cyclic_length", "0")).to_float();
+			const String x_label = p_command.get("x_label", "");
+			const String y_label = p_command.get("y_label", "");
+			const bool auto_triangles = String(p_command.get("auto_triangles", "true")).to_lower() == "true";
+			if (AnimationNodeBlendSpace2D *blend_space = Object::cast_to<AnimationNodeBlendSpace2D>(graph.ptr())) {
+				blend_space->set_min_space(Vector2(String(p_command.get("min_x", "-1")).to_float(), String(p_command.get("min_y", "-1")).to_float()));
+				blend_space->set_max_space(Vector2(String(p_command.get("max_x", "1")).to_float(), String(p_command.get("max_y", "1")).to_float()));
+				blend_space->set_snap(Vector2(String(p_command.get("snap_x", "0.1")).to_float(), String(p_command.get("snap_y", "0.1")).to_float()));
+				blend_space->set_blend_mode(AnimationNodeBlendSpace2D::BlendMode(CLAMP(blend_mode, 0, 2)));
+				blend_space->set_sync_mode(AnimationNodeBlendSpace2D::SyncMode(CLAMP(sync_mode, 0, 3)));
+				blend_space->set_cyclic_length(cyclic_length);
+				blend_space->set_x_label(x_label);
+				blend_space->set_y_label(y_label);
+				blend_space->set_auto_triangles(auto_triangles);
+				editor_interface->mark_scene_as_unsaved();
+				_send_animation_graph(path, graph_path);
+				_send_animation();
+			} else if (AnimationNodeBlendSpace1D *blend_space = Object::cast_to<AnimationNodeBlendSpace1D>(graph.ptr())) {
+				blend_space->set_min_space(String(p_command.get("min_x", "-1")).to_float());
+				blend_space->set_max_space(String(p_command.get("max_x", "1")).to_float());
+				blend_space->set_snap(String(p_command.get("snap_x", "0.1")).to_float());
+				blend_space->set_blend_mode(AnimationNodeBlendSpace1D::BlendMode(CLAMP(blend_mode, 0, 2)));
+				blend_space->set_sync_mode(AnimationNodeBlendSpace1D::SyncMode(CLAMP(sync_mode, 0, 3)));
+				blend_space->set_cyclic_length(cyclic_length);
+				blend_space->set_value_label(x_label);
 				editor_interface->mark_scene_as_unsaved();
 				_send_animation_graph(path, graph_path);
 				_send_animation();

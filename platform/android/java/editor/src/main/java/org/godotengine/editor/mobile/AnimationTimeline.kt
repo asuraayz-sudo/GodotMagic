@@ -895,6 +895,17 @@ private fun AnimationGraphTab(
 		}
 		return
 	}
+	graph.blendSpace?.let { space ->
+		BlendSpaceEditor(
+			graph = graph,
+			space = space,
+			path = path,
+			onNavigate = onNavigate,
+			bridge = bridge,
+			modifier = modifier,
+		)
+		return
+	}
 	val density = LocalDensity.current.density
 	val textMeasurer = rememberTextMeasurer()
 	var zoom by remember(graph.id, graph.path) { mutableFloatStateOf(1f) }
@@ -994,21 +1005,21 @@ private fun AnimationGraphTab(
 						awaitEachGesture {
 							val down = awaitFirstDown(requireUnconsumed = false)
 							val currentGraph = graphState.value ?: return@awaitEachGesture
-							val currentZoom = zoomState.value
-							val currentPan = panState.value
-							val currentScale = currentZoom * density
-							fun toWorld(point: Offset): Offset =
-								Offset((point.x - currentPan.x) / currentScale, (point.y - currentPan.y) / currentScale)
+							val startZoom = zoomState.value
+							val startPan = panState.value
+							val startScale = startZoom * density
+							fun toWorldAt(point: Offset, zoomValue: Float, panValue: Offset): Offset {
+								val scaleValue = zoomValue * density
+								return Offset((point.x - panValue.x) / scaleValue, (point.y - panValue.y) / scaleValue)
+							}
 							fun rectOf(name: String): Rect {
 								val graphNode = currentGraph.nodes.firstOrNull { it.name == name } ?: return Rect.Zero
 								val position = positions[name] ?: Offset(graphNode.x, graphNode.y)
 								return Rect(position, Size(graphNodeWidth, graphNodeHeight(graphNode.inputs.size)))
 							}
 							val startScreen = down.position
-							val startWorld = toWorld(startScreen)
-							val handleRadius = 24f / currentScale
-							var moved = false
-
+							val startWorld = toWorldAt(startScreen, startZoom, startPan)
+							val handleRadius = 24f / startScale
 							val handleNode = currentGraph.nodes.firstOrNull { graphNode ->
 								if (graphNode.isEnd) {
 									return@firstOrNull false
@@ -1017,92 +1028,27 @@ private fun AnimationGraphTab(
 								val handle = Offset(rect.right, rect.top + graphNodeHeader / 2f)
 								(handle - startWorld).getDistance() <= handleRadius
 							}
-							if (handleNode != null) {
-								var lastWorld = startWorld
-								while (true) {
-									val event = awaitPointerEvent()
-									val change = event.changes.firstOrNull { it.id == down.id } ?: break
-									lastWorld = toWorld(change.position)
-									if ((change.position - startScreen).getDistance() > 8f) {
-										moved = true
-									}
-									change.consume()
-									if (!change.pressed) {
-										break
-									}
-								}
-								if (moved) {
-									val target = currentGraph.nodes.firstOrNull { graphNode ->
-										graphNode.name != handleNode.name && !graphNode.isStart && rectOf(graphNode.name).contains(lastWorld)
-									}
-									if (target != null) {
-										val port = if (currentGraph.isBlendTree) {
-											val rect = rectOf(target.name)
-											var best = 0
-											var bestDistance = Float.MAX_VALUE
-											target.inputs.forEach { input ->
-												val handle = Offset(rect.left, rect.top + graphInputPortOffset(input.index))
-												val distance = (handle - lastWorld).getDistance()
-												if (distance < bestDistance) {
-													bestDistance = distance
-													best = input.index
-												}
-											}
-											best
-										} else {
-											-1
-										}
-										bridge?.connectAnimationGraph(currentGraph.id, currentGraph.path, handleNode.name, target.name, port)
-									}
-								}
-								return@awaitEachGesture
+							val hitNode = if (handleNode == null) {
+								currentGraph.nodes.firstOrNull { rectOf(it.name).contains(startWorld) }
+							} else {
+								null
 							}
-
-							val hitNode = currentGraph.nodes.firstOrNull { rectOf(it.name).contains(startWorld) }
-							if (hitNode != null) {
-								val rect = rectOf(hitNode.name)
-								val grab = startWorld - rect.topLeft
-								while (true) {
-									val event = awaitPointerEvent()
-									val change = event.changes.firstOrNull { it.id == down.id } ?: break
-									if ((change.position - startScreen).getDistance() > 8f) {
-										moved = true
-									}
-									if (moved && !hitNode.isStart && !hitNode.isEnd) {
-										positions[hitNode.name] = toWorld(change.position) - grab
-									}
-									change.consume()
-									if (!change.pressed) {
-										break
-									}
-								}
-								if (moved) {
-									if (!hitNode.isStart && !hitNode.isEnd) {
-										positions[hitNode.name]?.let { position ->
-											bridge?.moveAnimationGraphNode(currentGraph.id, currentGraph.path, hitNode.name, position.x, position.y)
-										}
-									}
-								} else {
-									selectedNode = hitNode.name
-									selectedLink = null
-								}
-								return@awaitEachGesture
-							}
-
 							var hitLink: Int? = null
-							currentGraph.links.forEachIndexed { index, link ->
-								val fromNode = currentGraph.nodes.firstOrNull { it.name == link.from } ?: return@forEachIndexed
-								val toNode = currentGraph.nodes.firstOrNull { it.name == link.to } ?: return@forEachIndexed
-								val fromRect = rectOf(fromNode.name)
-								val toRect = rectOf(toNode.name)
-								val start = Offset(fromRect.right, fromRect.top + graphNodeHeader / 2f)
-								val end = if (currentGraph.isStateMachine) {
-									Offset(toRect.left, toRect.top + graphNodeHeader / 2f)
-								} else {
-									Offset(toRect.left, toRect.top + graphInputPortOffset(link.port))
-								}
-								if (graphDistanceToSegment(startWorld, start, end) <= 14f / currentScale) {
-									hitLink = index
+							if (handleNode == null && hitNode == null) {
+								currentGraph.links.forEachIndexed { index, link ->
+									val fromNode = currentGraph.nodes.firstOrNull { it.name == link.from } ?: return@forEachIndexed
+									val toNode = currentGraph.nodes.firstOrNull { it.name == link.to } ?: return@forEachIndexed
+									val fromRect = rectOf(fromNode.name)
+									val toRect = rectOf(toNode.name)
+									val start = Offset(fromRect.right, fromRect.top + graphNodeHeader / 2f)
+									val end = if (currentGraph.isStateMachine) {
+										Offset(toRect.left, toRect.top + graphNodeHeader / 2f)
+									} else {
+										Offset(toRect.left, toRect.top + graphInputPortOffset(link.port))
+									}
+									if (graphDistanceToSegment(startWorld, start, end) <= 14f / startScale) {
+										hitLink = index
+									}
 								}
 							}
 							if (hitLink != null) {
@@ -1110,25 +1056,137 @@ private fun AnimationGraphTab(
 								selectedNode = null
 								return@awaitEachGesture
 							}
-
-							var previous = startScreen
+							val handleNodeName = handleNode?.name
+							val hitNodeName = hitNode?.name
+							val hitNodeIsStart = hitNode?.isStart ?: false
+							val hitNodeIsEnd = hitNode?.isEnd ?: false
+							val grab = if (hitNode != null) startWorld - rectOf(hitNode.name).topLeft else Offset.Zero
+							val active = mutableMapOf<Any, Offset>()
+							active[down.id] = down.position
+							var pinching = false
+							var lastCentroid = Offset.Zero
+							var lastDistance = 0f
+							var previousScreen = startScreen
+							var lastWorld = startWorld
+							var moved = false
 							while (true) {
 								val event = awaitPointerEvent()
-								val change = event.changes.firstOrNull { it.id == down.id } ?: break
-								val delta = change.position - previous
-								previous = change.position
-								if (delta.getDistance() > 0.5f) {
+								event.changes.forEach { change ->
+									if (change.pressed) {
+										active[change.id] = change.position
+									} else {
+										active.remove(change.id)
+									}
+								}
+								if (active.size >= 2) {
+									val points = active.values.toList()
+									if (points.size >= 2) {
+										val a = points[0]
+										val b = points[1]
+										val centroid = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+										val distance = (a - b).getDistance()
+										if (!pinching) {
+											pinching = true
+											lastCentroid = centroid
+											lastDistance = distance
+										} else {
+											val oldZoom = zoomState.value
+											val oldPan = panState.value
+											val factor = if (lastDistance > 1f) distance / lastDistance else 1f
+											val newZoom = (oldZoom * factor).coerceIn(0.25f, 3f)
+											val oldScale = oldZoom * density
+											val anchor = Offset((centroid.x - oldPan.x) / oldScale, (centroid.y - oldPan.y) / oldScale)
+											val newScale = newZoom * density
+											val anchoredPan = Offset(centroid.x - anchor.x * newScale, centroid.y - anchor.y * newScale)
+											zoom = newZoom
+											pan = anchoredPan + (centroid - lastCentroid)
+											lastCentroid = centroid
+											lastDistance = distance
+											moved = true
+										}
+										event.changes.forEach { change -> if (change.pressed) change.consume() }
+										if (active.size < 2) {
+											return@awaitEachGesture
+										}
+										continue
+									}
+								}
+								if (pinching) {
+									return@awaitEachGesture
+								}
+								val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+								val screen = change.position
+								val world = toWorldAt(screen, zoomState.value, panState.value)
+								if ((screen - startScreen).getDistance() > 8f) {
 									moved = true
 								}
-								pan = pan + delta
+								lastWorld = world
 								change.consume()
-								if (!change.pressed) {
-									break
+								val released = !change.pressed
+								when {
+									handleNodeName != null -> {
+										if (released) {
+											if (moved) {
+												val target = currentGraph.nodes.firstOrNull { graphNode ->
+													graphNode.name != handleNodeName && !graphNode.isStart && rectOf(graphNode.name).contains(lastWorld)
+												}
+												if (target != null) {
+													val port = if (currentGraph.isBlendTree) {
+														val rect = rectOf(target.name)
+														var best = 0
+														var bestDistance = Float.MAX_VALUE
+														target.inputs.forEach { input ->
+															val handle = Offset(rect.left, rect.top + graphInputPortOffset(input.index))
+															val distance = (handle - lastWorld).getDistance()
+															if (distance < bestDistance) {
+																bestDistance = distance
+																best = input.index
+															}
+														}
+														best
+													} else {
+														-1
+													}
+													bridge?.connectAnimationGraph(currentGraph.id, currentGraph.path, handleNodeName, target.name, port)
+												}
+											}
+											return@awaitEachGesture
+										}
+									}
+									hitNodeName != null -> {
+										if (moved && !hitNodeIsStart && !hitNodeIsEnd) {
+											positions[hitNodeName] = world - grab
+										}
+										if (released) {
+											if (moved) {
+												if (!hitNodeIsStart && !hitNodeIsEnd) {
+													positions[hitNodeName]?.let { position ->
+														bridge?.moveAnimationGraphNode(currentGraph.id, currentGraph.path, hitNodeName, position.x, position.y)
+													}
+												}
+											} else {
+												selectedNode = hitNodeName
+												selectedLink = null
+											}
+											return@awaitEachGesture
+										}
+									}
+									else -> {
+										val delta = screen - previousScreen
+										previousScreen = screen
+										if (delta.getDistance() > 0.5f) {
+											moved = true
+										}
+										pan = pan + delta
+										if (released) {
+											if (!moved) {
+												selectedNode = null
+												selectedLink = null
+											}
+											return@awaitEachGesture
+										}
+									}
 								}
-							}
-							if (!moved) {
-								selectedNode = null
-								selectedLink = null
 							}
 						}
 					},
@@ -1289,6 +1347,535 @@ private fun AnimationGraphTab(
 					transitionTarget = null
 				},
 			)
+		}
+	}
+}
+
+private fun snapBlendValue(value: Float, step: Float): Float =
+	if (step > 0f) (value / step).roundToInt() * step else value
+
+private fun blendModeLabel(mode: Int): String = when (mode) {
+	1 -> "Discreto"
+	2 -> "Discreto carry"
+	else -> "Interpolado"
+}
+
+private fun syncModeLabel(mode: Int): String = when (mode) {
+	1 -> "Independente"
+	2 -> "Cíclico mutável"
+	3 -> "Cíclico constante"
+	else -> "Nenhum"
+}
+
+@Composable
+private fun BlendSpaceEditor(
+	graph: AnimationGraph,
+	space: AnimationBlendSpace,
+	path: List<String>,
+	onNavigate: (List<String>) -> Unit,
+	bridge: MobileBridge?,
+	modifier: Modifier = Modifier,
+) {
+	val density = LocalDensity.current.density
+	val textMeasurer = rememberTextMeasurer()
+	var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+	var selectedIndex by remember(graph.id, graph.path) { mutableIntStateOf(-1) }
+	var showAdd by remember(graph.id, graph.path) { mutableStateOf(false) }
+	var showSettings by remember(graph.id, graph.path) { mutableStateOf(false) }
+	var animationTarget by remember(graph.id, graph.path) { mutableStateOf<Int?>(null) }
+	val localPositions = remember(graph.id, graph.path, space.points) {
+		mutableStateMapOf<Int, Offset>().apply { space.points.forEach { put(it.index, Offset(it.x, it.y)) } }
+	}
+	LaunchedEffect(space.points) {
+		space.points.forEach { point ->
+			if (!localPositions.containsKey(point.index)) {
+				localPositions[point.index] = Offset(point.x, point.y)
+			}
+		}
+	}
+	val selectedPoint = space.points.firstOrNull { it.index == selectedIndex }
+
+	Column(modifier) {
+		Row(
+			Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow).padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			if (path.isNotEmpty()) {
+				GIconButton("ArrowLeft", "Voltar", size = 30, iconSize = 15, onClick = { onNavigate(path.dropLast(1)) })
+			}
+			Row(
+				Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(4.dp),
+			) {
+				GChip(text = "Raiz", selected = false, onClick = { onNavigate(emptyList()) })
+				path.forEachIndexed { index, segment ->
+					GText("/", color = GodotColors.textDim, size = 10)
+					GChip(text = segment, selected = index == path.lastIndex, onClick = { onNavigate(path.take(index + 1)) })
+				}
+			}
+			GText(if (space.is2d) "BlendSpace2D" else "BlendSpace1D", color = GodotColors.textDim, size = 9, family = FontFamily.Monospace)
+			GIconButton("Add", "Adicionar ponto", size = 30, iconSize = 15, selected = true, onClick = { showAdd = true })
+			GIconButton("Edit", "Ajustes do blend space", size = 30, iconSize = 15, onClick = { showSettings = true })
+		}
+		GDivider()
+		Box(Modifier.weight(1f).fillMaxWidth()) {
+			Canvas(
+				Modifier
+					.fillMaxSize()
+					.clipToBounds()
+					.background(GodotColors.base)
+					.onSizeChanged { canvasSize = it }
+					.pointerInput(graph.id, graph.path, space) {
+						awaitEachGesture {
+							val down = awaitFirstDown(requireUnconsumed = false)
+							val area = Size(canvasSize.width.toFloat(), canvasSize.height.toFloat())
+							if (area.width <= 0f || area.height <= 0f) {
+								return@awaitEachGesture
+							}
+							val pad = 28f * density
+							val rangeX = (space.maxX - space.minX).coerceAtLeast(0.001f)
+							val rangeY = (space.maxY - space.minY).coerceAtLeast(0.001f)
+							val fitScale = if (space.is2d) {
+								min((area.width - 2f * pad) / rangeX, (area.height - 2f * pad) / rangeY)
+							} else {
+								(area.width - 2f * pad) / rangeX
+							}.coerceAtLeast(1f)
+							val contentW = rangeX * fitScale
+							val contentH = if (space.is2d) rangeY * fitScale else 0f
+							val originX = (area.width - contentW) / 2f
+							val originY = if (space.is2d) (area.height - contentH) / 2f else area.height / 2f
+							fun toScreen(point: Offset): Offset = if (space.is2d) {
+								Offset(originX + (point.x - space.minX) * fitScale, originY + (space.maxY - point.y) * fitScale)
+							} else {
+								Offset(originX + (point.x - space.minX) * fitScale, originY)
+							}
+							fun toWorld(point: Offset): Offset {
+								val x = space.minX + (point.x - originX) / fitScale
+								val y = if (space.is2d) space.maxY - (point.y - originY) / fitScale else 0f
+								return Offset(x, y)
+							}
+							var hit = -1
+							space.points.forEach { point ->
+								val position = localPositions[point.index] ?: Offset(point.x, point.y)
+								if ((toScreen(position) - down.position).getDistance() <= 26f * density) {
+									hit = point.index
+								}
+							}
+							if (hit < 0) {
+								selectedIndex = -1
+								return@awaitEachGesture
+							}
+							selectedIndex = hit
+							var moved = false
+							var lastWorld = toWorld(down.position)
+							while (true) {
+								val event = awaitPointerEvent()
+								val change = event.changes.firstOrNull { it.id == down.id } ?: break
+								if ((change.position - down.position).getDistance() > 4f) {
+									moved = true
+								}
+								if (moved) {
+									val raw = toWorld(change.position)
+									val x = snapBlendValue(raw.x, space.snapX).coerceIn(space.minX, space.maxX)
+									val y = if (space.is2d) snapBlendValue(raw.y, space.snapY).coerceIn(space.minY, space.maxY) else 0f
+									lastWorld = Offset(x, y)
+									localPositions[hit] = lastWorld
+								}
+								change.consume()
+								if (!change.pressed) {
+									if (moved) {
+										bridge?.moveAnimationGraphPoint(graph.id, graph.path, hit, lastWorld.x, lastWorld.y)
+									}
+									break
+								}
+							}
+						}
+					},
+			) {
+				if (space.is2d) {
+					drawBlendSpace2D(space, localPositions, selectedIndex, textMeasurer, density)
+				} else {
+					drawBlendSpace1D(space, localPositions, selectedIndex, textMeasurer, density)
+				}
+			}
+		}
+		if (selectedPoint != null) {
+			Row(
+				Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp).horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				Column(Modifier.weight(1f)) {
+					GText(selectedPoint.name.ifEmpty { selectedPoint.animation.ifEmpty { "Ponto ${selectedPoint.index}" } }, color = GodotColors.accentBright, size = 12, maxLines = 1)
+					GText(selectedPoint.animation.ifEmpty { graphTypeLabel(selectedPoint.type) }, color = GodotColors.textDim, size = 9, maxLines = 1)
+				}
+				GButton("Animação", icon = "Animation", height = 30, onClick = { animationTarget = selectedPoint.index })
+				GButton(
+					"Excluir",
+					icon = "Close",
+					height = 30,
+					danger = true,
+					onClick = {
+						bridge?.removeAnimationGraphPoint(graph.id, graph.path, selectedPoint.index)
+						selectedIndex = -1
+					},
+				)
+			}
+		} else {
+			Row(
+				Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 8.dp, vertical = 6.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				GText(
+					if (space.points.isEmpty()) {
+						"Nenhum ponto ainda — toque em + para adicionar uma animação."
+					} else {
+						"Arraste um ponto para ajustar o blend. Toque em Ajustes para configurar o espaço."
+					},
+					color = GodotColors.textDim,
+					size = 10,
+					maxLines = 2,
+					overflow = TextOverflow.Ellipsis,
+				)
+			}
+		}
+	}
+
+	if (showAdd) {
+		BlendPointDialog(
+			animations = graph.animations,
+			is2d = space.is2d,
+			onDismiss = { showAdd = false },
+			onAdd = { animation, name, x, y ->
+				bridge?.addAnimationGraphPoint(
+					graph.id,
+					graph.path,
+					animation,
+					name,
+					x.coerceIn(space.minX, space.maxX),
+					y.coerceIn(space.minY, space.maxY),
+				)
+				showAdd = false
+			},
+		)
+	}
+	if (showSettings) {
+		BlendSpaceSettingsDialog(
+			space = space,
+			onDismiss = { showSettings = false },
+			onSave = { minX, minY, maxX, maxY, snapX, snapY, blendMode, syncMode, cyclicLength, xLabel, yLabel, autoTriangles ->
+				bridge?.setAnimationGraphBlendSpace(
+					graph.id,
+					graph.path,
+					minX,
+					minY,
+					maxX,
+					maxY,
+					snapX,
+					snapY,
+					blendMode,
+					syncMode,
+					cyclicLength,
+					xLabel,
+					yLabel,
+					autoTriangles,
+				)
+				showSettings = false
+			},
+		)
+	}
+	animationTarget?.let { index ->
+		val point = space.points.firstOrNull { it.index == index }
+		GraphAnimationDialog(
+			animations = graph.animations,
+			nodeName = point?.name ?: "ponto $index",
+			current = point?.animation.orEmpty(),
+			onDismiss = { animationTarget = null },
+			onPick = { animation ->
+				bridge?.setAnimationGraphPointAnimation(graph.id, graph.path, index, animation)
+				animationTarget = null
+			},
+		)
+	}
+}
+
+private fun DrawScope.drawBlendSpace2D(
+	space: AnimationBlendSpace,
+	positions: Map<Int, Offset>,
+	selectedIndex: Int,
+	textMeasurer: androidx.compose.ui.text.TextMeasurer,
+	density: Float,
+) {
+	val pad = 28f * density
+	val rangeX = (space.maxX - space.minX).coerceAtLeast(0.001f)
+	val rangeY = (space.maxY - space.minY).coerceAtLeast(0.001f)
+	val fitScale = min((size.width - 2f * pad) / rangeX, (size.height - 2f * pad) / rangeY).coerceAtLeast(1f)
+	val contentW = rangeX * fitScale
+	val contentH = rangeY * fitScale
+	val originX = (size.width - contentW) / 2f
+	val originY = (size.height - contentH) / 2f
+	fun toScreen(point: Offset): Offset =
+		Offset(originX + (point.x - space.minX) * fitScale, originY + (space.maxY - point.y) * fitScale)
+	val gridColor = GodotColors.border.copy(alpha = 0.45f)
+	for (i in 0..4) {
+		val fx = originX + contentW * (i / 4f)
+		val fy = originY + contentH * (i / 4f)
+		drawLine(gridColor, Offset(fx, originY), Offset(fx, originY + contentH), 1f * density)
+		drawLine(gridColor, Offset(originX, fy), Offset(originX + contentW, fy), 1f * density)
+	}
+	drawRect(
+		color = GodotColors.borderLight,
+		topLeft = Offset(originX, originY),
+		size = Size(contentW, contentH),
+		style = Stroke(1.4f * density),
+	)
+	space.triangles.forEach { triangle ->
+		val a = space.points.firstOrNull { it.index == triangle.a }
+		val b = space.points.firstOrNull { it.index == triangle.b }
+		val c = space.points.firstOrNull { it.index == triangle.c }
+		if (a != null && b != null && c != null) {
+			val pa = toScreen(positions[a.index] ?: Offset(a.x, a.y))
+			val pb = toScreen(positions[b.index] ?: Offset(b.x, b.y))
+			val pc = toScreen(positions[c.index] ?: Offset(c.x, c.y))
+			val color = GodotColors.accent.copy(alpha = 0.3f)
+			drawLine(color, pa, pb, 1.6f * density)
+			drawLine(color, pb, pc, 1.6f * density)
+			drawLine(color, pc, pa, 1.6f * density)
+		}
+	}
+	val labelStyle = TextStyle(color = GodotColors.text, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+	space.points.forEach { point ->
+		val screen = toScreen(positions[point.index] ?: Offset(point.x, point.y))
+		val selected = point.index == selectedIndex
+		drawCircle(if (selected) GodotColors.accentBright else GodotColors.accent, radius = (if (selected) 12f else 9f) * density, center = screen)
+		drawCircle(GodotColors.base, radius = 3.5f * density, center = screen)
+		val label = point.animation.ifEmpty { point.name }
+		if (label.isNotEmpty()) {
+			val measured = textMeasurer.measure(AnnotatedString(label), labelStyle)
+			val left = (screen.x - measured.size.width / 2f).coerceIn(2f, (size.width - measured.size.width - 2f).coerceAtLeast(2f))
+			val top = (screen.y - 26f * density).coerceAtLeast(2f)
+			drawText(measured, topLeft = Offset(left, top))
+		}
+	}
+	val axisStyle = TextStyle(color = GodotColors.textDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+	val xText = textMeasurer.measure(AnnotatedString("${space.xLabel}  ${space.minX} … ${space.maxX}"), axisStyle)
+	drawText(xText, topLeft = Offset(originX, originY + contentH + 4f * density))
+	val yText = textMeasurer.measure(AnnotatedString("${space.yLabel}  ${space.minY} … ${space.maxY}"), axisStyle)
+	drawText(yText, topLeft = Offset(originX, (originY - 18f * density).coerceAtLeast(0f)))
+}
+
+private fun DrawScope.drawBlendSpace1D(
+	space: AnimationBlendSpace,
+	positions: Map<Int, Offset>,
+	selectedIndex: Int,
+	textMeasurer: androidx.compose.ui.text.TextMeasurer,
+	density: Float,
+) {
+	val pad = 28f * density
+	val range = (space.maxX - space.minX).coerceAtLeast(0.001f)
+	val fitScale = ((size.width - 2f * pad) / range).coerceAtLeast(1f)
+	val contentW = range * fitScale
+	val originX = (size.width - contentW) / 2f
+	val y = size.height / 2f
+	fun toScreenX(value: Float): Float = originX + (value - space.minX) * fitScale
+	drawLine(
+		GodotColors.borderLight,
+		Offset(originX, y),
+		Offset(originX + contentW, y),
+		2f * density,
+	)
+	val tickStyle = TextStyle(color = GodotColors.textDim, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+	for (i in 0..4) {
+		val fraction = i / 4f
+		val x = originX + contentW * fraction
+		drawLine(GodotColors.border, Offset(x, y - 8f * density), Offset(x, y + 8f * density), 1.2f * density)
+		val value = space.minX + range * fraction
+		val text = textMeasurer.measure(AnnotatedString(value.toString()), tickStyle)
+		drawText(text, topLeft = Offset(x - text.size.width / 2f, y + 12f * density))
+	}
+	val labelStyle = TextStyle(color = GodotColors.text, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+	space.points.forEach { point ->
+		val x = toScreenX((positions[point.index] ?: Offset(point.x, point.y)).x)
+		val selected = point.index == selectedIndex
+		drawCircle(if (selected) GodotColors.accentBright else GodotColors.accent, radius = (if (selected) 12f else 9f) * density, center = Offset(x, y))
+		drawCircle(GodotColors.base, radius = 3.5f * density, center = Offset(x, y))
+		val label = point.animation.ifEmpty { point.name }
+		if (label.isNotEmpty()) {
+			val measured = textMeasurer.measure(AnnotatedString(label), labelStyle)
+			val left = (x - measured.size.width / 2f).coerceIn(2f, (size.width - measured.size.width - 2f).coerceAtLeast(2f))
+			drawText(measured, topLeft = Offset(left, (y - 30f * density).coerceAtLeast(2f)))
+		}
+	}
+	val axisStyle = TextStyle(color = GodotColors.textDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+	val title = textMeasurer.measure(AnnotatedString("${space.xLabel}  ${space.minX} … ${space.maxX}"), axisStyle)
+	drawText(title, topLeft = Offset(originX, (y - 54f * density).coerceAtLeast(2f)))
+}
+
+@Composable
+private fun BlendPointDialog(
+	animations: List<String>,
+	is2d: Boolean,
+	onDismiss: () -> Unit,
+	onAdd: (animation: String, name: String, x: Float, y: Float) -> Unit,
+) {
+	var animation by remember { mutableStateOf(animations.firstOrNull().orEmpty()) }
+	var name by remember { mutableStateOf("") }
+	var x by remember { mutableStateOf("0") }
+	var y by remember { mutableStateOf("0") }
+	GDialog("Adicionar ponto", onDismiss) {
+		Column(
+			Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			GText("Animação", color = GodotColors.textDim, size = 10)
+			if (animations.isEmpty()) {
+				GText("Nenhuma animação disponível no AnimationTree.", color = GodotColors.textDim, size = 10)
+			} else {
+				Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					animations.forEach { candidate ->
+						GChip(text = candidate, selected = candidate == animation, onClick = { animation = candidate })
+					}
+				}
+			}
+			GTextField(value = name, onValueChange = { name = it }, placeholder = "Nome do ponto (opcional)", modifier = Modifier.fillMaxWidth())
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GTextField(
+					value = x,
+					onValueChange = { x = it },
+					modifier = Modifier.weight(1f),
+					placeholder = "Posição X",
+					keyboardType = KeyboardType.Text,
+				)
+				if (is2d) {
+					GTextField(
+						value = y,
+						onValueChange = { y = it },
+						modifier = Modifier.weight(1f),
+						placeholder = "Posição Y",
+						keyboardType = KeyboardType.Text,
+					)
+				}
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Adicionar",
+					selected = true,
+					enabled = animations.isNotEmpty() && animation.isNotEmpty(),
+					onClick = {
+						onAdd(
+							animation,
+							name.trim(),
+							x.replace(",", ".").toFloatOrNull() ?: 0f,
+							y.replace(",", ".").toFloatOrNull() ?: 0f,
+						)
+					},
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun BlendSpaceSettingsDialog(
+	space: AnimationBlendSpace,
+	onDismiss: () -> Unit,
+	onSave: (minX: Float, minY: Float, maxX: Float, maxY: Float, snapX: Float, snapY: Float, blendMode: Int, syncMode: Int, cyclicLength: Float, xLabel: String, yLabel: String, autoTriangles: Boolean) -> Unit,
+) {
+	var minX by remember { mutableStateOf(space.minX.toString()) }
+	var minY by remember { mutableStateOf(space.minY.toString()) }
+	var maxX by remember { mutableStateOf(space.maxX.toString()) }
+	var maxY by remember { mutableStateOf(space.maxY.toString()) }
+	var snapX by remember { mutableStateOf(space.snapX.toString()) }
+	var snapY by remember { mutableStateOf(space.snapY.toString()) }
+	var blendMode by remember { mutableIntStateOf(space.blendMode) }
+	var syncMode by remember { mutableIntStateOf(space.syncMode) }
+	var cyclicLength by remember { mutableStateOf(space.cyclicLength.toString()) }
+	var xLabel by remember { mutableStateOf(space.xLabel) }
+	var yLabel by remember { mutableStateOf(space.yLabel) }
+	var autoTriangles by remember { mutableStateOf(space.autoTriangles) }
+	GDialog("Ajustes do ${if (space.is2d) "BlendSpace2D" else "BlendSpace1D"}", onDismiss) {
+		Column(
+			Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			GText("Limites", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GTextField(value = minX, onValueChange = { minX = it }, modifier = Modifier.weight(1f), placeholder = "Mín X")
+				GTextField(value = maxX, onValueChange = { maxX = it }, modifier = Modifier.weight(1f), placeholder = "Máx X")
+			}
+			if (space.is2d) {
+				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					GTextField(value = minY, onValueChange = { minY = it }, modifier = Modifier.weight(1f), placeholder = "Mín Y")
+					GTextField(value = maxY, onValueChange = { maxY = it }, modifier = Modifier.weight(1f), placeholder = "Máx Y")
+				}
+			}
+			GText("Snap", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GTextField(value = snapX, onValueChange = { snapX = it }, modifier = Modifier.weight(1f), placeholder = "Snap X")
+				if (space.is2d) {
+					GTextField(value = snapY, onValueChange = { snapY = it }, modifier = Modifier.weight(1f), placeholder = "Snap Y")
+				}
+			}
+			GText("Modo de blend", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				for (mode in 0..2) {
+					GChip(text = blendModeLabel(mode), selected = blendMode == mode, onClick = { blendMode = mode })
+				}
+			}
+			GText("Sincronização", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				for (mode in 0..3) {
+					GChip(text = syncModeLabel(mode), selected = syncMode == mode, onClick = { syncMode = mode })
+				}
+			}
+			GTextField(
+				value = cyclicLength,
+				onValueChange = { cyclicLength = it },
+				modifier = Modifier.fillMaxWidth(),
+				placeholder = "Duração do ciclo (s)",
+				keyboardType = KeyboardType.Number,
+			)
+			GText("Rótulos", color = GodotColors.textDim, size = 10)
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				GTextField(value = xLabel, onValueChange = { xLabel = it }, modifier = Modifier.weight(1f), placeholder = "Rótulo X")
+				if (space.is2d) {
+					GTextField(value = yLabel, onValueChange = { yLabel = it }, modifier = Modifier.weight(1f), placeholder = "Rótulo Y")
+				}
+			}
+			if (space.is2d) {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					GCheckbox(checked = autoTriangles, onChange = { autoTriangles = it })
+					GText("Triângulos automáticos", size = 12)
+				}
+			}
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Row(Modifier.weight(1f)) {}
+				GButton("Cancelar", onClick = onDismiss)
+				GButton(
+					"Salvar",
+					selected = true,
+					onClick = {
+						onSave(
+							minX.replace(",", ".").toFloatOrNull() ?: space.minX,
+							if (space.is2d) minY.replace(",", ".").toFloatOrNull() ?: space.minY else 0f,
+							maxX.replace(",", ".").toFloatOrNull() ?: space.maxX,
+							if (space.is2d) maxY.replace(",", ".").toFloatOrNull() ?: space.maxY else 0f,
+							snapX.replace(",", ".").toFloatOrNull() ?: space.snapX,
+							if (space.is2d) snapY.replace(",", ".").toFloatOrNull() ?: space.snapY else 0f,
+							blendMode,
+							syncMode,
+							cyclicLength.replace(",", ".").toFloatOrNull() ?: space.cyclicLength,
+							xLabel.trim(),
+							yLabel.trim(),
+							autoTriangles,
+						)
+					},
+				)
+			}
 		}
 	}
 }
