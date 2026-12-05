@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +102,8 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 		it.nodeId == selectedNode?.id && it.animation == selectedAnimation
 	}
 	val playback = bridge?.animationPlayback?.takeIf {
-		it.nodeId == selectedNode?.id && (selectedAnimation == null || it.current == selectedAnimation)
+		it.nodeId == selectedNode?.id &&
+			(selectedNode?.kind == "tree" || selectedAnimation == null || it.current == selectedAnimation)
 	}
 	val playing = playback?.playing ?: detail?.playing ?: false
 	val position = playback?.position ?: detail?.position ?: 0.0
@@ -116,7 +121,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 
 	Column(Modifier.fillMaxSize().background(GodotColors.background)) {
 		DockHeader("Animação", dock.icon, onClose) {
-			if (selectedNode?.kind == "player") {
+			if (selectedNode?.kind == "player" || selectedNode?.kind == "tree") {
 				GIconButton("Add", "Nova animação", size = 32, iconSize = 15, onClick = { showCreate = true })
 			}
 			if (selectedAnimation != null) {
@@ -149,6 +154,25 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 				}
 			}
 			GDivider()
+		}
+
+		val treeNode = selectedNode
+		if (treeNode != null && treeNode.kind == "tree") {
+			AnimationTreeContent(
+				node = treeNode,
+				bridge = bridge,
+				detail = detail,
+				playback = playback,
+				selectedAnimation = selectedAnimation,
+				onSelectAnimation = { selectedAnimation = it },
+				onOpenCreate = { showCreate = true },
+				onOpenDelete = { showDelete = true },
+				onOpenFrames = { showFrames = true },
+				onOpenLength = { editingLength = true },
+				onOpenTrack = { addingTrack = true },
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+			)
+			return@Column
 		}
 
 		if (animations.isEmpty()) {
@@ -303,7 +327,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 	if (showDelete && selectedAnimation != null) {
 		ConfirmDialog(
 			"Excluir animação?",
-			"\"${selectedAnimation}\" será removida do AnimationPlayer.",
+			"\"${selectedAnimation}\" será removida deste nó de animação.",
 			"Excluir",
 			onDismiss = { showDelete = false },
 		) {
@@ -342,7 +366,7 @@ fun AnimationDockPanel(dock: DockItem, bridge: MobileBridge?, onClose: () -> Uni
 		}
 	}
 	val framePlayer = selectedNode
-	if (showFrames && framePlayer != null && framePlayer.kind == "player") {
+	if (showFrames && framePlayer != null && (framePlayer.kind == "player" || framePlayer.kind == "tree")) {
 		SpriteFramesAnimationDialog(
 			playerId = framePlayer.id,
 			animation = selectedAnimation,
@@ -582,6 +606,482 @@ private fun SpriteFramesAnimationDialog(
 			onDismiss = { picking = false },
 		)
 	}
+}
+
+@Composable
+private fun AnimationTreeContent(
+	node: AnimationNodeInfo,
+	bridge: MobileBridge?,
+	detail: AnimationDetail?,
+	playback: AnimationPlayback?,
+	selectedAnimation: String?,
+	onSelectAnimation: (String) -> Unit,
+	onOpenCreate: () -> Unit,
+	onOpenDelete: () -> Unit,
+	onOpenFrames: () -> Unit,
+	onOpenLength: () -> Unit,
+	onOpenTrack: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	var tab by remember(node.id) { mutableIntStateOf(0) }
+	val tabs = listOf("Reprodução", "Parâmetros", "Linha do tempo")
+	val currentState = playback?.current?.takeIf { it.isNotEmpty() } ?: node.currentState
+	val fadingFrom = playback?.fadingFrom?.takeIf { it.isNotEmpty() } ?: node.fadingFrom
+	val travelPath = playback?.travelPath?.takeIf { it.isNotEmpty() } ?: node.travelPath
+	val statePlaying = playback?.playing ?: node.statePlaying
+	val stateLength = playback?.stateLength?.takeIf { it > 0.0 } ?: node.stateLength
+	val statePosition = playback?.position ?: node.statePosition
+
+	Column(modifier) {
+		Row(
+			Modifier.fillMaxWidth().height(48.dp).background(GodotColors.surfaceLow).padding(horizontal = 8.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp),
+		) {
+			GodotIcon(if (node.isStateMachine) "AnimationNodeStateMachine" else if (node.isBlendTree) "AnimationNodeBlendTree" else "AnimationTree", Modifier.size(17.dp))
+			Column(Modifier.weight(1f)) {
+				GText(
+					node.rootType.ifEmpty { "AnimationTree" },
+					size = 12,
+					weight = FontWeight.SemiBold,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+				GText(
+					node.rootCaption.ifEmpty { node.path },
+					color = GodotColors.textDim,
+					size = 9,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+			}
+			GChip(
+				text = if (node.active) "Ativo" else "Inativo",
+				selected = node.active,
+				onClick = { bridge?.setAnimationActive(node.id, !node.active) },
+			)
+			GIconButton("Reload", "Atualizar AnimationTree", size = 30, iconSize = 14, onClick = { bridge?.requestAnimation() })
+		}
+		GDivider()
+		Row(
+			Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			tabs.forEachIndexed { index, label ->
+				GChip(text = label, selected = tab == index, onClick = { tab = index })
+			}
+		}
+		GDivider()
+		when (tab) {
+			0 -> TreePlaybackTab(
+				node = node,
+				currentState = currentState,
+				fadingFrom = fadingFrom,
+				travelPath = travelPath,
+				statePlaying = statePlaying,
+				statePosition = statePosition,
+				stateLength = stateLength,
+				bridge = bridge,
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+			)
+			1 -> TreeParametersTab(node, bridge, Modifier.weight(1f).fillMaxWidth())
+			else -> TreeTimelineTab(
+				node = node,
+				detail = detail,
+				selectedAnimation = selectedAnimation,
+				onSelectAnimation = onSelectAnimation,
+				bridge = bridge,
+				onOpenCreate = onOpenCreate,
+				onOpenDelete = onOpenDelete,
+				onOpenFrames = onOpenFrames,
+				onOpenLength = onOpenLength,
+				onOpenTrack = onOpenTrack,
+				modifier = Modifier.weight(1f).fillMaxWidth(),
+			)
+		}
+	}
+}
+
+@Composable
+private fun TreePlaybackTab(
+	node: AnimationNodeInfo,
+	currentState: String,
+	fadingFrom: String,
+	travelPath: List<String>,
+	statePlaying: Boolean,
+	statePosition: Double,
+	stateLength: Double,
+	bridge: MobileBridge?,
+	modifier: Modifier = Modifier,
+) {
+	Column(
+		modifier.verticalScroll(rememberScrollState()).padding(10.dp),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+	) {
+		if (node.isStateMachine) {
+			Row(
+				Modifier.fillMaxWidth(),
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GButton(
+					text = if (statePlaying) "Reiniciar" else "Iniciar",
+					icon = "Play",
+					height = 32,
+					selected = statePlaying,
+					enabled = node.states.isNotEmpty(),
+					onClick = {
+						val target = currentState.ifEmpty { node.states.firstOrNull()?.name.orEmpty() }
+						if (target.isNotEmpty()) {
+							bridge?.startAnimationTree(node.id, target)
+						}
+					},
+				)
+				GButton("Avançar", icon = "ArrowRight", height = 32, onClick = { bridge?.nextAnimationTree(node.id) })
+				GButton("Parar", icon = "Stop", height = 32, onClick = { bridge?.stopAnimationTree(node.id) })
+			}
+			if (stateLength > 0.0) {
+				TreeStateProgress(statePosition, stateLength)
+			}
+			Row(
+				Modifier.fillMaxWidth(),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText("Estado atual", color = GodotColors.textDim, size = 10)
+				GText(currentState.ifEmpty { "—" }, color = GodotColors.accentBright, size = 12, weight = FontWeight.SemiBold)
+				if (fadingFrom.isNotEmpty()) {
+					GText("vindo de $fadingFrom", color = GodotColors.textDim, size = 10)
+				}
+			}
+			if (node.states.isNotEmpty()) {
+				GText("Estados · toque para viajar", color = GodotColors.textDim, size = 10)
+				Row(
+					Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					node.states.forEach { state ->
+						GChip(
+							text = state.name,
+							selected = state.name == currentState,
+							icon = "Animation",
+							onClick = { bridge?.travelAnimationTree(node.id, state.name) },
+						)
+					}
+				}
+			}
+			if (travelPath.isNotEmpty()) {
+				Row(
+					Modifier.fillMaxWidth().background(GodotColors.base).padding(8.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					GText("Caminho", color = GodotColors.textDim, size = 10)
+					travelPath.forEach { state ->
+						GText(state, color = GodotColors.accentBright, size = 10, family = FontFamily.Monospace)
+					}
+				}
+			}
+			if (node.transitions.isNotEmpty()) {
+				GText("Transições", color = GodotColors.textDim, size = 10)
+				node.transitions.forEach { transition ->
+					Row(
+						Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 8.dp, vertical = 7.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(6.dp),
+					) {
+						GodotIcon("Animation", Modifier.size(12.dp), 0.75f)
+						GText(transition.from, Modifier.weight(1f), size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						GText("→", color = GodotColors.textDim, size = 11)
+						GText(transition.to, Modifier.weight(1f), size = 11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						if (transition.advanceCondition.isNotEmpty()) {
+							GText(transition.advanceCondition, color = GodotColors.accentBright, size = 9, family = FontFamily.Monospace)
+						} else if (transition.advanceMode != 0) {
+							GText(animationAdvanceLabel(transition.advanceMode), color = GodotColors.textDim, size = 9)
+						}
+					}
+				}
+			}
+		} else if (node.isBlendTree) {
+			GText("Nós do BlendTree", color = GodotColors.textDim, size = 10)
+			node.treeNodes.forEach { child ->
+				Row(
+					Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 8.dp, vertical = 7.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					GodotIcon("Animation", Modifier.size(13.dp), 0.75f)
+					Column(Modifier.weight(1f)) {
+						GText(child.name, size = 12, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						GText(child.type, color = GodotColors.textDim, size = 9, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					}
+				}
+			}
+		} else {
+			Column(
+				Modifier.fillMaxWidth().background(GodotColors.base).padding(12.dp),
+				verticalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				GText(node.rootType.ifEmpty { "AnimationTree" }, size = 12, weight = FontWeight.SemiBold)
+				GText(
+					"Use a aba Parâmetros para ajustar os valores deste nó de animação.",
+					color = GodotColors.textDim,
+					size = 10,
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun TreeStateProgress(position: Double, length: Double) {
+	val fraction = (position / length).coerceIn(0.0, 1.0).toFloat()
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+		Box(
+			Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(GodotColors.input),
+		) {
+			Box(
+				Modifier.fillMaxWidth(fraction).height(4.dp).background(GodotColors.accentBright),
+			)
+		}
+		Row(Modifier.fillMaxWidth()) {
+			GText(formatAnimationTime(position), color = GodotColors.accentBright, size = 9, family = FontFamily.Monospace)
+			Spacer(Modifier.weight(1f))
+			GText(formatAnimationTime(length), color = GodotColors.textDim, size = 9, family = FontFamily.Monospace)
+		}
+	}
+}
+
+@Composable
+private fun TreeParametersTab(node: AnimationNodeInfo, bridge: MobileBridge?, modifier: Modifier = Modifier) {
+	val editable = node.parameters.filter { !it.readOnly }
+	val readOnly = node.parameters.filter { it.readOnly }
+	if (editable.isEmpty() && readOnly.isEmpty()) {
+		Box(modifier, contentAlignment = Alignment.Center) {
+			GText("Nenhum parâmetro exposto por este AnimationTree.", color = GodotColors.textDim, size = 12)
+		}
+		return
+	}
+	LazyColumn(modifier) {
+		items(editable, key = { it.name }) { parameter ->
+			TreeParameterRow(node.id, parameter, bridge)
+			GDivider()
+		}
+		if (readOnly.isNotEmpty()) {
+			item {
+				Row(
+					Modifier.fillMaxWidth().background(GodotColors.surfaceLow).padding(horizontal = 10.dp, vertical = 6.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					GodotIcon("Info", Modifier.size(12.dp), 0.6f)
+					GText("Somente leitura", color = GodotColors.textDim, size = 10)
+				}
+			}
+			items(readOnly, key = { "readonly-${it.name}" }) { parameter ->
+				Row(
+					Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 10.dp, vertical = 7.dp),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					GText(
+						parameter.name.removePrefix("parameters/"),
+						Modifier.weight(1f),
+						color = GodotColors.textDim,
+						size = 11,
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+					)
+					GText(
+						parameter.value,
+						color = GodotColors.textDisabled,
+						size = 10,
+						family = FontFamily.Monospace,
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+					)
+				}
+				GDivider()
+			}
+		}
+	}
+}
+
+@Composable
+private fun TreeParameterRow(nodeId: String, parameter: AnimationTreeParameter, bridge: MobileBridge?) {
+	val isBool = parameter.type == "bool"
+	val numeric = parameter.type == "int" || parameter.type == "float"
+	var text by remember(parameter.name, parameter.value) { mutableStateOf(parameter.value) }
+	Column(
+		Modifier.fillMaxWidth().background(GodotColors.base).padding(horizontal = 10.dp, vertical = 8.dp),
+		verticalArrangement = Arrangement.spacedBy(5.dp),
+	) {
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			GText(
+				parameter.name.removePrefix("parameters/"),
+				Modifier.weight(1f),
+				size = 12,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+			)
+			GText(parameter.type, color = GodotColors.textDim, size = 9)
+		}
+		if (isBool) {
+			GCheckbox(
+				checked = text == "true",
+				onChange = { checked -> bridge?.setAnimationTreeParameter(nodeId, parameter.name, checked.toString()) },
+			)
+		} else {
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				GTextField(
+					value = text,
+					onValueChange = { text = it },
+					modifier = Modifier.weight(1f),
+					keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
+					textStyle = TextStyle(fontSize = 12.sp, color = GodotColors.text, fontFamily = FontFamily.Monospace),
+					onDone = { bridge?.setAnimationTreeParameter(nodeId, parameter.name, text) },
+				)
+				GIconButton(
+					"GuiChecked",
+					"Aplicar parâmetro",
+					size = 32,
+					iconSize = 15,
+					selected = text != parameter.value,
+					enabled = text != parameter.value,
+					onClick = { bridge?.setAnimationTreeParameter(nodeId, parameter.name, text) },
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun TreeTimelineTab(
+	node: AnimationNodeInfo,
+	detail: AnimationDetail?,
+	selectedAnimation: String?,
+	onSelectAnimation: (String) -> Unit,
+	bridge: MobileBridge?,
+	onOpenCreate: () -> Unit,
+	onOpenDelete: () -> Unit,
+	onOpenFrames: () -> Unit,
+	onOpenLength: () -> Unit,
+	onOpenTrack: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	val animations = node.animations
+	Column(modifier) {
+		if (animations.isEmpty()) {
+			Column(
+				Modifier.fillMaxWidth().padding(20.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+				verticalArrangement = Arrangement.spacedBy(12.dp),
+			) {
+				GText("Este AnimationTree ainda não possui animações.", color = GodotColors.textDim, size = 12)
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					GButton("Criar animação…", icon = "Add", selected = true, onClick = onOpenCreate)
+					GButton("Criar por frames…", icon = "Sprite2D", onClick = onOpenFrames)
+				}
+			}
+			return@Column
+		}
+		Row(
+			Modifier.fillMaxWidth().height(42.dp).background(GodotColors.base)
+				.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		) {
+			animations.forEach { animation ->
+				GChip(
+					text = animation.name,
+					selected = animation.name == selectedAnimation,
+					icon = "Animation",
+					onClick = { onSelectAnimation(animation.name) },
+				)
+			}
+		}
+		GDivider()
+		val loop = detail?.loop ?: animations.firstOrNull { it.name == selectedAnimation }?.loop ?: 0
+		val length = detail?.length ?: animations.firstOrNull { it.name == selectedAnimation }?.length ?: 0.0
+		Row(
+			Modifier.fillMaxWidth().height(44.dp).background(GodotColors.surfaceLow)
+				.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			GIconButton(
+				"Add",
+				"Nova trilha",
+				size = 32,
+				iconSize = 15,
+				enabled = selectedAnimation != null,
+				onClick = onOpenTrack,
+			)
+			GChip(
+				text = "Duração ${formatAnimationTime(length)}",
+				selected = false,
+				enabled = selectedAnimation != null,
+				onClick = onOpenLength,
+			)
+			GChip(
+				text = animationLoopLabel(loop),
+				selected = loop != 0,
+				enabled = selectedAnimation != null,
+				onClick = {
+					selectedAnimation?.let { bridge?.setAnimationLoop(node.id, it, (loop + 1) % 3) }
+				},
+			)
+			GButton("Frames", icon = "Sprite2D", height = 30, selected = true, onClick = onOpenFrames)
+			GIconButton(
+				"Remove",
+				"Excluir animação",
+				size = 32,
+				iconSize = 15,
+				tint = GodotColors.danger,
+				enabled = selectedAnimation != null,
+				onClick = onOpenDelete,
+			)
+			GIconButton("Reload", "Atualizar animações", size = 32, iconSize = 15, onClick = { bridge?.requestAnimation() })
+		}
+		GDivider()
+		val nodeId = node.id
+		AnimationTimeline(
+			detail = detail,
+			playback = null,
+			modifier = Modifier.weight(1f).fillMaxWidth(),
+			onSeek = {},
+			onMoveKey = { track, key, time ->
+				selectedAnimation?.let { bridge?.moveAnimationKey(nodeId, it, track, key, time) }
+			},
+			onInsertKey = { track, time ->
+				selectedAnimation?.let { bridge?.insertAnimationKey(nodeId, it, track, time) }
+			},
+			onRemoveKey = { track, key ->
+				selectedAnimation?.let { bridge?.removeAnimationKey(nodeId, it, track, key) }
+			},
+			onTrackEnabled = { track, enabled ->
+				selectedAnimation?.let { bridge?.setAnimationTrackEnabled(nodeId, it, track, enabled) }
+			},
+			onRemoveTrack = { track ->
+				selectedAnimation?.let { bridge?.removeAnimationTrack(nodeId, it, track) }
+			},
+			onEditKeyValue = { track, key, value ->
+				selectedAnimation?.let { bridge?.setAnimationKeyValue(nodeId, it, track, key, value) }
+			},
+			onEditKeyTransition = { track, key, transition ->
+				selectedAnimation?.let { bridge?.setAnimationKeyTransition(nodeId, it, track, key, transition) }
+			},
+			onInsertKeyValue = { track, time, value ->
+				selectedAnimation?.let { bridge?.insertAnimationKeyValue(nodeId, it, track, time, value) }
+			},
+		)
+	}
+}
+
+private fun animationAdvanceLabel(mode: Int): String = when (mode) {
+	0 -> "manual"
+	1 -> "condição"
+	else -> "automático"
 }
 
 @Composable

@@ -49,6 +49,8 @@
 #include "scene/2d/tile_map_layer.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/3d/visual_instance_3d.h"
+#include "scene/animation/animation_blend_tree.h"
+#include "scene/animation/animation_node_state_machine.h"
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
 #include "scene/gui/button.h"
@@ -1167,6 +1169,117 @@ void EditorMobileBridge::_send_dock_generic(const String &p_id) {
 	_emit_event(event);
 }
 
+static void _fill_animation_tree_info(AnimationTree *p_tree, Dictionary &r_item) {
+	Ref<AnimationRootNode> root_node = p_tree->get_root_animation_node();
+	r_item["root_type"] = root_node.is_valid() ? root_node->get_class() : String();
+	r_item["root_caption"] = root_node.is_valid() ? root_node->get_caption() : String();
+	r_item["is_state_machine"] = false;
+	r_item["is_blend_tree"] = false;
+	r_item["current_state"] = String();
+	r_item["fading_from"] = String();
+	r_item["travel_path"] = Array();
+	r_item["state_playing"] = false;
+	r_item["state_end"] = false;
+	r_item["state_position"] = 0.0;
+	r_item["state_length"] = 0.0;
+	Array states;
+	Array transitions;
+	Array tree_nodes;
+
+	if (root_node.is_valid()) {
+		AnimationNodeStateMachine *state_machine = Object::cast_to<AnimationNodeStateMachine>(root_node.ptr());
+		if (state_machine) {
+			r_item["is_state_machine"] = true;
+			for (const StringName &state_name : state_machine->get_node_list()) {
+				Ref<AnimationNode> state_node = state_machine->get_node(state_name);
+				Dictionary entry;
+				entry["name"] = String(state_name);
+				entry["type"] = state_node.is_valid() ? state_node->get_class() : String();
+				entry["caption"] = state_node.is_valid() ? state_node->get_caption() : String();
+				states.push_back(entry);
+			}
+			for (int i = 0; i < state_machine->get_transition_count(); i++) {
+				Ref<AnimationNodeStateMachineTransition> transition = state_machine->get_transition(i);
+				Dictionary entry;
+				entry["from"] = String(state_machine->get_transition_from(i));
+				entry["to"] = String(state_machine->get_transition_to(i));
+				entry["switch_mode"] = 0;
+				entry["advance_mode"] = 0;
+				entry["advance_condition"] = String();
+				entry["advance_expression"] = String();
+				entry["xfade"] = 0.0;
+				entry["priority"] = 1;
+				if (transition.is_valid()) {
+					entry["switch_mode"] = int(transition->get_switch_mode());
+					entry["advance_mode"] = int(transition->get_advance_mode());
+					entry["advance_condition"] = String(transition->get_advance_condition_name());
+					entry["advance_expression"] = transition->get_advance_expression();
+					entry["xfade"] = transition->get_xfade_time();
+					entry["priority"] = transition->get_priority();
+				}
+				transitions.push_back(entry);
+			}
+			Ref<AnimationNodeStateMachinePlayback> playback = p_tree->get(SNAME("parameters/playback"));
+			if (playback.is_valid()) {
+				r_item["current_state"] = String(playback->get_current_node());
+				r_item["fading_from"] = String(playback->get_fading_from_node());
+				Array travel_path;
+				for (const StringName &path_state : playback->get_travel_path()) {
+					travel_path.push_back(String(path_state));
+				}
+				r_item["travel_path"] = travel_path;
+				r_item["state_playing"] = playback->is_playing();
+				r_item["state_end"] = playback->is_end();
+				r_item["state_position"] = playback->get_current_play_pos();
+				r_item["state_length"] = playback->get_current_length();
+			}
+		}
+
+		AnimationNodeBlendTree *blend_tree = Object::cast_to<AnimationNodeBlendTree>(root_node.ptr());
+		if (blend_tree) {
+			r_item["is_blend_tree"] = true;
+			for (const StringName &node_name : blend_tree->get_node_list()) {
+				Ref<AnimationNode> child = blend_tree->get_node(node_name);
+				const Vector2 position = blend_tree->get_node_position(node_name);
+				Dictionary entry;
+				entry["name"] = String(node_name);
+				entry["type"] = child.is_valid() ? child->get_class() : String();
+				entry["caption"] = child.is_valid() ? child->get_caption() : String();
+				entry["x"] = position.x;
+				entry["y"] = position.y;
+				tree_nodes.push_back(entry);
+			}
+		}
+	}
+
+	r_item["states"] = states;
+	r_item["transitions"] = transitions;
+	r_item["tree_nodes"] = tree_nodes;
+
+	Array parameters;
+	List<PropertyInfo> property_list;
+	p_tree->get_property_list(&property_list);
+	for (const PropertyInfo &property : property_list) {
+		const String name = property.name;
+		if (!name.begins_with("parameters/")) {
+			continue;
+		}
+		bool valid = false;
+		const Variant value = p_tree->get(name, &valid);
+		if (!valid) {
+			continue;
+		}
+		Dictionary entry;
+		entry["name"] = name;
+		entry["type"] = Variant::get_type_name(property.type);
+		entry["hint"] = property.hint_string;
+		entry["value"] = value.get_type() == Variant::STRING ? String(value) : VariantUtilityFunctions::var_to_str(value);
+		entry["read_only"] = bool(property.usage & PROPERTY_USAGE_READ_ONLY) || value.get_type() == Variant::OBJECT;
+		parameters.push_back(entry);
+	}
+	r_item["parameters"] = parameters;
+}
+
 void EditorMobileBridge::_send_animation() {
 	Node *root = EditorNode::get_singleton()->get_edited_scene();
 	Array items;
@@ -1201,6 +1314,12 @@ void EditorMobileBridge::_send_animation() {
 			animations.push_back(entry);
 		}
 		item["animations"] = animations;
+		if (!player) {
+			AnimationTree *tree = Object::cast_to<AnimationTree>(node);
+			if (tree) {
+				_fill_animation_tree_info(tree, item);
+			}
+		}
 		items.push_back(item);
 	}
 	Dictionary event;
@@ -1271,17 +1390,49 @@ void EditorMobileBridge::_send_animation_detail(const String &p_id, const String
 }
 
 void EditorMobileBridge::_send_animation_position(const String &p_id) {
-	AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(p_id));
-	if (!player) {
+	Node *node = _find_node(p_id);
+	AnimationPlayer *player = Object::cast_to<AnimationPlayer>(node);
+	if (player) {
+		Dictionary event;
+		event["type"] = "animation_position";
+		event["id"] = p_id;
+		event["position"] = player->is_valid() ? player->get_current_animation_position() : 0.0;
+		event["playing"] = player->is_playing();
+		event["current"] = String(player->get_current_animation());
+		event["speed"] = player->get_playing_speed();
+		_emit_event(event);
+		return;
+	}
+
+	AnimationTree *tree = Object::cast_to<AnimationTree>(node);
+	if (!tree) {
 		return;
 	}
 	Dictionary event;
 	event["type"] = "animation_position";
 	event["id"] = p_id;
-	event["position"] = player->is_valid() ? player->get_current_animation_position() : 0.0;
-	event["playing"] = player->is_playing();
-	event["current"] = String(player->get_current_animation());
-	event["speed"] = player->get_playing_speed();
+	event["position"] = 0.0;
+	event["playing"] = false;
+	event["current"] = String();
+	event["speed"] = 1.0;
+	event["state_length"] = 0.0;
+	event["fading_from"] = String();
+	event["travel_path"] = Array();
+	event["state_end"] = false;
+	Ref<AnimationNodeStateMachinePlayback> playback = tree->get(SNAME("parameters/playback"));
+	if (playback.is_valid()) {
+		event["position"] = playback->get_current_play_pos();
+		event["playing"] = playback->is_playing();
+		event["current"] = String(playback->get_current_node());
+		event["state_length"] = playback->get_current_length();
+		event["fading_from"] = String(playback->get_fading_from_node());
+		Array travel_path;
+		for (const StringName &path_state : playback->get_travel_path()) {
+			travel_path.push_back(String(path_state));
+		}
+		event["travel_path"] = travel_path;
+		event["state_end"] = playback->is_end();
+	}
 	_emit_event(event);
 }
 
@@ -1394,9 +1545,12 @@ void EditorMobileBridge::_send_node_preview(const String &p_id) {
 		if (image.is_valid() && !image->is_empty()) {
 			const int original_width = image->get_width();
 			const int original_height = image->get_height();
-			if (original_width > 1024 || original_height > 1024) {
-				const float factor = 1024.0f / float(MAX(original_width, original_height));
-				image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)), Image::INTERPOLATE_NEAREST);
+			// Mantém a textura em resolução nativa para a prévia ficar idêntica
+			// ao recurso real. Só reduz texturas gigantes, com filtro de alta
+			// qualidade para não perder nitidez.
+			if (original_width > 4096 || original_height > 4096) {
+				const float factor = 4096.0f / float(MAX(original_width, original_height));
+				image->resize(MAX(1, int(original_width * factor)), MAX(1, int(original_height * factor)), Image::INTERPOLATE_LANCZOS);
 			}
 			const int width = image->get_width();
 			const int height = image->get_height();
@@ -2113,6 +2267,87 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_animation_detail(path, value);
 	} else if (cmd == "animation_position") {
 		_send_animation_position(path);
+	} else if (cmd == "animation_tree_parameter") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (!tree || value.is_empty()) {
+			return;
+		}
+		bool valid = false;
+		const Variant current = tree->get(value, &valid);
+		if (!valid) {
+			return;
+		}
+		const String text = p_command.get("text", "");
+		Variant parsed;
+		bool ok = true;
+		switch (current.get_type()) {
+			case Variant::BOOL:
+				parsed = text.strip_edges() == "true";
+				break;
+			case Variant::INT:
+				parsed = text.strip_edges().to_int();
+				break;
+			case Variant::FLOAT:
+				parsed = text.strip_edges().replace(",", ".").to_float();
+				break;
+			case Variant::STRING:
+				parsed = text;
+				break;
+			case Variant::STRING_NAME:
+				parsed = StringName(text);
+				break;
+			case Variant::NODE_PATH:
+				parsed = NodePath(text);
+				break;
+			default:
+				ok = _parse_variant(text, parsed);
+				break;
+		}
+		if (!ok) {
+			return;
+		}
+		tree->set(value, parsed);
+		editor_interface->mark_scene_as_unsaved();
+		_send_animation();
+		_send_animation_position(path);
+	} else if (cmd == "animation_tree_travel" || cmd == "animation_tree_start") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (!tree) {
+			return;
+		}
+		Ref<AnimationNodeStateMachinePlayback> playback = tree->get(SNAME("parameters/playback"));
+		if (playback.is_valid()) {
+			if (cmd == "animation_tree_start") {
+				playback->start(value);
+			} else {
+				playback->travel(value);
+			}
+			if (!tree->is_active()) {
+				tree->set_active(true);
+			}
+		}
+		_send_animation();
+		_send_animation_position(path);
+	} else if (cmd == "animation_tree_next") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			Ref<AnimationNodeStateMachinePlayback> playback = tree->get(SNAME("parameters/playback"));
+			if (playback.is_valid()) {
+				playback->next();
+			}
+			_send_animation();
+			_send_animation_position(path);
+		}
+	} else if (cmd == "animation_tree_stop") {
+		AnimationTree *tree = Object::cast_to<AnimationTree>(_find_node(path));
+		if (tree) {
+			Ref<AnimationNodeStateMachinePlayback> playback = tree->get(SNAME("parameters/playback"));
+			if (playback.is_valid()) {
+				playback->stop();
+			}
+			_send_animation();
+			_send_animation_position(path);
+		}
 	} else if (cmd == "node_preview") {
 		_send_node_preview(value);
 	} else if (cmd == "animation_frames_info") {
@@ -2363,8 +2598,8 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			_send_animation();
 		}
 	} else if (cmd == "animation_create") {
-		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
-		if (!player) {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		if (!mixer) {
 			return;
 		}
 		String anim_name = value.strip_edges();
@@ -2372,11 +2607,11 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			anim_name = "NovaAnimacao";
 		}
 		Ref<AnimationLibrary> library;
-		if (player->has_animation_library(StringName())) {
-			library = player->get_animation_library(StringName());
+		if (mixer->has_animation_library(StringName())) {
+			library = mixer->get_animation_library(StringName());
 		} else {
 			library.instantiate();
-			player->add_animation_library(StringName(), library);
+			mixer->add_animation_library(StringName(), library);
 		}
 		if (library.is_null()) {
 			return;
@@ -2392,8 +2627,10 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (library->add_animation(anim_name, anim) != OK) {
 			return;
 		}
-		if (!player->is_playing()) {
-			player->set_current_animation(anim_name);
+		if (AnimationPlayer *player = Object::cast_to<AnimationPlayer>(mixer)) {
+			if (!player->is_playing()) {
+				player->set_current_animation(anim_name);
+			}
 		}
 		editor_interface->mark_scene_as_unsaved();
 		_send_animation();
@@ -2437,9 +2674,9 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		if (!value_valid) {
 			return;
 		}
-		Node *anim_root = player->get_node_or_null(player->get_root_node());
+		Node *anim_root = mixer->get_node_or_null(mixer->get_root_node());
 		if (!anim_root) {
-			anim_root = player;
+			anim_root = mixer;
 		}
 		String relative = ".";
 		if (anim_root && anim_root != target) {
@@ -2472,22 +2709,22 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 		_send_animation_detail(path, anim_name);
 		_send_animation();
 	} else if (cmd == "animation_frames_build") {
-		AnimationPlayer *player = Object::cast_to<AnimationPlayer>(_find_node(path));
-		if (!player) {
+		AnimationMixer *mixer = Object::cast_to<AnimationMixer>(_find_node(path));
+		if (!mixer) {
 			return;
 		}
 		String anim_name = String(p_command.get("animation", value)).strip_edges();
 		if (anim_name.is_empty()) {
 			anim_name = "frames";
 		}
-		Ref<Animation> anim = player->get_animation(anim_name);
+		Ref<Animation> anim = mixer->get_animation(anim_name);
 		if (anim.is_null()) {
 			Ref<AnimationLibrary> library;
-			if (player->has_animation_library(StringName())) {
-				library = player->get_animation_library(StringName());
+			if (mixer->has_animation_library(StringName())) {
+				library = mixer->get_animation_library(StringName());
 			} else {
 				library.instantiate();
-				player->add_animation_library(StringName(), library);
+				mixer->add_animation_library(StringName(), library);
 			}
 			if (library.is_null()) {
 				return;
@@ -2585,8 +2822,10 @@ void EditorMobileBridge::_run_command(const Dictionary &p_command) {
 			anim->set_length(MAX(double(count) / double(fps), 0.01));
 		}
 		anim->set_loop_mode(loop ? Animation::LOOP_LINEAR : Animation::LOOP_NONE);
-		if (!player->is_playing()) {
-			player->set_current_animation(anim_name);
+		if (AnimationPlayer *player = Object::cast_to<AnimationPlayer>(mixer)) {
+			if (!player->is_playing()) {
+				player->set_current_animation(anim_name);
+			}
 		}
 		editor_interface->mark_scene_as_unsaved();
 		_send_animation_detail(path, anim_name);

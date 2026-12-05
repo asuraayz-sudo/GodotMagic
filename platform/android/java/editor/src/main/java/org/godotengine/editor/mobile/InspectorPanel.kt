@@ -352,10 +352,13 @@ private fun NodePreviewCard(preview: NodePreview) {
 					srcWidth = frameWidth
 					srcHeight = frameHeight
 				}
-				val fit = min((size.width * 0.8f) / srcWidth, (size.height * 0.8f) / srcHeight)
-				// Pixel art: quando estiver ampliando, use apenas múltiplos inteiros
-				// para que cada pixel da textura ocupe a mesma quantidade de pixels.
-				val pixelFit = if (fit >= 1f) floor(fit) else fit
+				val fit = min((size.width * 0.88f) / srcWidth, (size.height * 0.88f) / srcHeight)
+				val upscaling = fit >= 1f
+				// Pixel art: ao ampliar, usa apenas múltiplos inteiros para cada pixel
+				// da textura ocupar a mesma quantidade de pixels e permanecer nítido.
+				// Ao reduzir, mantém a escala real e usa filtragem de alta qualidade
+				// para preservar o máximo de detalhe da textura original.
+				val pixelFit = if (upscaling) floor(fit).coerceAtLeast(1f) else fit
 				val drawWidth = srcWidth * pixelFit
 				val drawHeight = srcHeight * pixelFit
 				val scaleX = (if (preview.scaleX == 0f) 1f else preview.scaleX) * (if (preview.flipH) -1f else 1f)
@@ -375,7 +378,7 @@ private fun NodePreviewCard(preview: NodePreview) {
 						dstOffset = IntOffset(left.toInt(), top.toInt()),
 						dstSize = IntSize(drawWidth.toInt().coerceAtLeast(1), drawHeight.toInt().coerceAtLeast(1)),
 						colorFilter = if (modulate != Color.White) ColorFilter.tint(modulate, BlendMode.Modulate) else null,
-						filterQuality = FilterQuality.None,
+						filterQuality = if (upscaling) FilterQuality.None else FilterQuality.High,
 					)
 				}
 			}

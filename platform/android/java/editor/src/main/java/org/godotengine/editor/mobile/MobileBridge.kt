@@ -91,6 +91,29 @@ data class CompletionOption(val display: String, val insert: String, val kind: I
 
 data class AnimationEntry(val name: String, val length: Double, val loop: Int, val tracks: Int)
 
+data class AnimationTreeState(val name: String, val type: String, val caption: String)
+
+data class AnimationTreeTransition(
+	val from: String,
+	val to: String,
+	val switchMode: Int,
+	val advanceMode: Int,
+	val advanceCondition: String,
+	val advanceExpression: String,
+	val xfade: Double,
+	val priority: Int,
+)
+
+data class AnimationTreeParameter(
+	val name: String,
+	val type: String,
+	val hint: String,
+	val value: String,
+	val readOnly: Boolean,
+)
+
+data class AnimationTreeNode(val name: String, val type: String, val caption: String)
+
 data class AnimationNodeInfo(
 	val id: String,
 	val name: String,
@@ -99,6 +122,21 @@ data class AnimationNodeInfo(
 	val active: Boolean,
 	val current: String,
 	val animations: List<AnimationEntry>,
+	val rootType: String = "",
+	val rootCaption: String = "",
+	val isStateMachine: Boolean = false,
+	val isBlendTree: Boolean = false,
+	val currentState: String = "",
+	val fadingFrom: String = "",
+	val travelPath: List<String> = emptyList(),
+	val statePlaying: Boolean = false,
+	val stateEnd: Boolean = false,
+	val statePosition: Double = 0.0,
+	val stateLength: Double = 0.0,
+	val states: List<AnimationTreeState> = emptyList(),
+	val transitions: List<AnimationTreeTransition> = emptyList(),
+	val treeNodes: List<AnimationTreeNode> = emptyList(),
+	val parameters: List<AnimationTreeParameter> = emptyList(),
 )
 
 data class AnimationKeyInfo(val time: Double, val transition: Double, val value: String)
@@ -132,6 +170,10 @@ data class AnimationPlayback(
 	val playing: Boolean,
 	val current: String,
 	val speed: Double,
+	val stateLength: Double = 0.0,
+	val fadingFrom: String = "",
+	val travelPath: List<String> = emptyList(),
+	val stateEnd: Boolean = false,
 )
 
 data class FrameAnimationInfo(val name: String, val frames: Int, val speed: Double)
@@ -458,6 +500,17 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 	fun stopAnimation(id: String) = send("animation_stop", "", mapOf("path" to id))
 
 	fun setAnimationActive(id: String, active: Boolean) = send("animation_active", active.toString(), mapOf("path" to id))
+
+	fun setAnimationTreeParameter(id: String, parameter: String, text: String) =
+		send("animation_tree_parameter", parameter, mapOf("path" to id, "text" to text))
+
+	fun travelAnimationTree(id: String, state: String) = send("animation_tree_travel", state, mapOf("path" to id))
+
+	fun startAnimationTree(id: String, state: String) = send("animation_tree_start", state, mapOf("path" to id))
+
+	fun nextAnimationTree(id: String) = send("animation_tree_next", "", mapOf("path" to id))
+
+	fun stopAnimationTree(id: String) = send("animation_tree_stop", "", mapOf("path" to id))
 
 	fun requestAnimationDetail(id: String, animation: String) =
 		send("animation_detail", animation, mapOf("path" to id))
@@ -789,6 +842,52 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 								tracks = anim.optInt("tracks"),
 							)
 						},
+						rootType = item.optString("root_type"),
+						rootCaption = item.optString("root_caption"),
+						isStateMachine = item.optBoolean("is_state_machine"),
+						isBlendTree = item.optBoolean("is_blend_tree"),
+						currentState = item.optString("current_state"),
+						fadingFrom = item.optString("fading_from"),
+						travelPath = item.optJSONArray("travel_path").strings(),
+						statePlaying = item.optBoolean("state_playing"),
+						stateEnd = item.optBoolean("state_end"),
+						statePosition = item.optDouble("state_position"),
+						stateLength = item.optDouble("state_length"),
+						states = item.optJSONArray("states").mapObjects { state ->
+							AnimationTreeState(
+								name = state.optString("name"),
+								type = state.optString("type"),
+								caption = state.optString("caption"),
+							)
+						},
+						transitions = item.optJSONArray("transitions").mapObjects { transition ->
+							AnimationTreeTransition(
+								from = transition.optString("from"),
+								to = transition.optString("to"),
+								switchMode = transition.optInt("switch_mode"),
+								advanceMode = transition.optInt("advance_mode"),
+								advanceCondition = transition.optString("advance_condition"),
+								advanceExpression = transition.optString("advance_expression"),
+								xfade = transition.optDouble("xfade"),
+								priority = transition.optInt("priority", 1),
+							)
+						},
+						treeNodes = item.optJSONArray("tree_nodes").mapObjects { node ->
+							AnimationTreeNode(
+								name = node.optString("name"),
+								type = node.optString("type"),
+								caption = node.optString("caption"),
+							)
+						},
+						parameters = item.optJSONArray("parameters").mapObjects { parameter ->
+							AnimationTreeParameter(
+								name = parameter.optString("name"),
+								type = parameter.optString("type"),
+								hint = parameter.optString("hint"),
+								value = parameter.optString("value"),
+								readOnly = parameter.optBoolean("read_only"),
+							)
+						},
 					)
 				}
 			}
@@ -829,6 +928,10 @@ class MobileBridge(godot: Godot, private val onClose: () -> Unit) : GodotPlugin(
 					playing = json.optBoolean("playing"),
 					current = json.optString("current"),
 					speed = json.optDouble("speed", 1.0),
+					stateLength = json.optDouble("state_length"),
+					fadingFrom = json.optString("fading_from"),
+					travelPath = json.optJSONArray("travel_path").strings(),
+					stateEnd = json.optBoolean("state_end"),
 				)
 			}
 			"node_preview" -> {
