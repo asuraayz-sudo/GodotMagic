@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+
 package org.godotengine.editor.mobile
 
 import androidx.compose.animation.animateColorAsState
@@ -54,7 +56,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -65,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import org.godotengine.editor.R
 
 private data class GodotPalette(
 	val background: Color,
@@ -168,6 +173,18 @@ val GodotCornerMedium: RoundedCornerShape
 val GodotCornerLarge: RoundedCornerShape
 	get() = RoundedCornerShape(if (GodotColors.isModern) 32.dp else 3.dp)
 
+private val ModernSans: FontFamily = if (android.os.Build.VERSION.SDK_INT >= 26) {
+	FontFamily(
+		Font(R.font.inter_variable, weight = FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+		Font(R.font.inter_variable, weight = FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+		Font(R.font.inter_variable, weight = FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+		Font(R.font.inter_variable, weight = FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+		Font(R.font.inter_variable, weight = FontWeight.Black, variationSettings = FontVariation.Settings(FontVariation.weight(900))),
+	)
+} else {
+	FontFamily.SansSerif
+}
+
 /** Ícones oficiais do tema da Godot, entregues pela engine como PNG. */
 object GodotIconStore {
 	private val images = mutableStateMapOf<String, ImageBitmap>()
@@ -215,7 +232,7 @@ fun GText(
 	color: Color = GodotColors.text,
 	size: Int = 14,
 	weight: FontWeight = FontWeight.Normal,
-	family: FontFamily = FontFamily.SansSerif,
+	family: FontFamily = if (GodotColors.isModern) ModernSans else FontFamily.SansSerif,
 	maxLines: Int = Int.MAX_VALUE,
 	overflow: TextOverflow = TextOverflow.Clip,
 	lineHeight: Int = 0,
@@ -557,7 +574,7 @@ fun GTextField(
 	singleLine: Boolean = true,
 	enabled: Boolean = true,
 	keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-	textStyle: TextStyle = TextStyle(fontSize = 14.sp, color = GodotColors.text, fontFamily = FontFamily.SansSerif),
+	textStyle: TextStyle = TextStyle(fontSize = 14.sp, color = GodotColors.text, fontFamily = if (GodotColors.isModern) ModernSans else FontFamily.SansSerif),
 	trailing: (@Composable () -> Unit)? = null,
 	onDone: (() -> Unit)? = null,
 ) {
