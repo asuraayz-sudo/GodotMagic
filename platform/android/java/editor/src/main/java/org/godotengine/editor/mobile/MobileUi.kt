@@ -16,6 +16,7 @@ object MobileUi {
 	/** Monta a interface Compose por cima do editor. */
 	fun installEditor(activity: BaseGodotEditor, bridge: () -> MobileBridge?, isProject: () -> Boolean) {
 		val view = activity.findViewById<ComposeView>(R.id.godot_magic_ui) ?: return
+		ModernUi.load(activity)
 		view.setContent {
 			var activeBridge by remember { mutableStateOf(bridge()) }
 			LaunchedEffect(Unit) {
