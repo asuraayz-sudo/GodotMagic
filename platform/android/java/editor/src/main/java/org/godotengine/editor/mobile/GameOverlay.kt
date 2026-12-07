@@ -22,7 +22,7 @@ fun installGameOverlay(
 	onToggleOrientation: () -> Boolean,
 ) {
 	view.setContent {
-		MagicTheme {
+		MagicTheme(showBackdrop = false) {
 			var landscape by remember { mutableStateOf(true) }
 			Box(
 				Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp),

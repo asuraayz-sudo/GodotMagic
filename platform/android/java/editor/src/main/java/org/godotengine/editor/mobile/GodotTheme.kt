@@ -207,7 +207,11 @@ object GodotIconStore {
 }
 
 @Composable
-fun MagicTheme(content: @Composable () -> Unit) {
+fun MagicTheme(showBackdrop: Boolean = true, content: @Composable () -> Unit) {
+	if (!showBackdrop) {
+		content()
+		return
+	}
 	Box(Modifier.fillMaxSize().background(GodotColors.background)) {
 		ModernBackdrop(Modifier.fillMaxSize().alpha(if (GodotColors.isModern) 1f else 0f))
 		content()

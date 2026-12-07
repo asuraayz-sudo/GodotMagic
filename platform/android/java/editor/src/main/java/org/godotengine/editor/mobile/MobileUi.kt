@@ -25,7 +25,7 @@ object MobileUi {
 					activeBridge = bridge()
 				}
 			}
-			MagicTheme {
+			MagicTheme(showBackdrop = !isProject()) {
 				if (isProject()) {
 					EditorScreen(activity, activeBridge) { placeViewport(activity, it) }
 				} else {

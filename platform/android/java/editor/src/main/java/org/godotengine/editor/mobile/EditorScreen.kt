@@ -315,7 +315,7 @@ private fun EditorTopBar(
 		Modifier
 			.fillMaxWidth()
 			.height(if (modern) 68.dp else 54.dp)
-			.background(if (modern) Color.Transparent else GodotColors.base)
+			.background(if (modern) GodotColors.background else GodotColors.base)
 			.padding(horizontal = if (modern) 10.dp else 4.dp),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
@@ -370,7 +370,7 @@ private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
 		Modifier
 			.fillMaxWidth()
 			.height(if (modern) 50.dp else 38.dp)
-			.background(if (modern) Color.Transparent else GodotColors.surfaceLow)
+			.background(if (modern) GodotColors.background else GodotColors.surfaceLow)
 			.horizontalScroll(rememberScrollState())
 			.padding(horizontal = if (modern) 12.dp else 0.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -429,7 +429,7 @@ private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
 		Modifier
 			.fillMaxWidth()
 			.height(if (modern) 54.dp else 46.dp)
-			.background(if (modern) Color.Transparent else GodotColors.base)
+			.background(if (modern) GodotColors.background else GodotColors.base)
 			.horizontalScroll(rememberScrollState())
 			.padding(horizontal = if (modern) 12.dp else 6.dp),
 		verticalAlignment = Alignment.CenterVertically,
