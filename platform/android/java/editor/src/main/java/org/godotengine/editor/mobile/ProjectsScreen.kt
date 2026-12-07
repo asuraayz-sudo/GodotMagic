@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -153,54 +154,60 @@ fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 			.background(if (modern) Color.Transparent else GodotColors.background)
 			.safeDrawingPadding(),
 	) {
-		Row(
-			Modifier
-				.fillMaxWidth()
-				.height(if (modern) 92.dp else 58.dp)
-				.padding(horizontal = if (modern) 20.dp else 12.dp),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 10.dp),
-		) {
-			if (modern) {
-				Box(
-					Modifier
-						.size(48.dp)
-						.clip(CircleShape)
-						.background(GodotColors.surface.copy(alpha = 0.9f))
-						.border(1.dp, GodotColors.borderLight.copy(alpha = 0.8f), CircleShape),
-					contentAlignment = Alignment.Center,
+		if (modern) {
+			Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+				Row(
+					Modifier.fillMaxWidth().height(56.dp),
+					verticalAlignment = Alignment.CenterVertically,
 				) {
 					Image(
 						painter = painterResource(org.godotengine.godot.R.drawable.splash_icon),
 						contentDescription = "Godot",
-						modifier = Modifier.size(34.dp),
+						modifier = Modifier.size(44.dp),
+						colorFilter = ColorFilter.tint(Color.White),
 					)
+					Spacer(Modifier.weight(1f))
+					GIconButton("Reload", "Atualizar", size = 44, iconSize = 20, onClick = { reload++ })
+					Spacer(Modifier.width(8.dp))
+					GIconButton("Folder", "Abrir pasta", size = 44, iconSize = 20, onClick = { opening = true })
 				}
-			} else {
+				Spacer(Modifier.height(14.dp))
+				GText(
+					"GodotMagic",
+					size = 36,
+					weight = FontWeight.Black,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+					letterSpacing = (-1.2).sp,
+				)
+				GText(
+					"Godot 4.7.2 · Android",
+					color = GodotColors.textDim,
+					size = 16,
+					maxLines = 1,
+				)
+				Spacer(Modifier.height(18.dp))
+			}
+		} else {
+			Row(
+				Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 12.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
+			) {
 				Image(
 					painter = painterResource(org.godotengine.godot.R.drawable.splash_icon),
 					contentDescription = "Godot",
 					modifier = Modifier.size(30.dp),
 				)
-			}
-			Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (modern) 3.dp else 0.dp)) {
-				if (modern) {
-					GLabel("Godot 4.7.2 · Android")
-				}
-				GText(
-					"GodotMagic",
-					size = if (modern) 26 else 17,
-					weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
-					letterSpacing = if (modern) (-0.7).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
-				)
-				if (!modern) {
+				Column(Modifier.weight(1f)) {
+					GText("GodotMagic", size = 17, weight = FontWeight.SemiBold)
 					GText("Godot 4.7.2 · Android", color = GodotColors.textDim, size = 11)
 				}
+				GIconButton("Reload", "Atualizar", onClick = { reload++ })
+				GIconButton("Folder", "Abrir pasta", onClick = { opening = true })
 			}
-			GIconButton("Reload", "Atualizar", size = if (modern) 42 else 40, onClick = { reload++ })
-			GIconButton("Folder", "Abrir pasta", size = if (modern) 42 else 40, onClick = { opening = true })
+			GDivider()
 		}
-		GDivider()
 		ModernUiCard()
 		Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
 			val list = projects
@@ -215,14 +222,14 @@ fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 					contentPadding = androidx.compose.foundation.layout.PaddingValues(
 						start = if (modern) 20.dp else 12.dp,
 						end = if (modern) 20.dp else 12.dp,
-						top = if (modern) 8.dp else 6.dp,
-						bottom = 20.dp,
+						top = if (modern) 12.dp else 6.dp,
+						bottom = 24.dp,
 					),
-					verticalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 6.dp),
+					verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 6.dp),
 				) {
 					item {
 						Row(
-							Modifier.fillMaxWidth().padding(vertical = if (modern) 10.dp else 6.dp),
+							Modifier.fillMaxWidth().padding(vertical = if (modern) 8.dp else 6.dp),
 							verticalAlignment = Alignment.CenterVertically,
 							horizontalArrangement = Arrangement.spacedBy(12.dp),
 						) {
@@ -232,9 +239,9 @@ fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 								}
 								GText(
 									"Projetos recentes",
-									size = if (modern) 27 else 15,
+									size = if (modern) 28 else 15,
 									weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
-									letterSpacing = if (modern) (-0.8).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+									letterSpacing = if (modern) (-0.9).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
 								)
 								if (!modern) {
 									GText("${list.size} projeto(s) encontrados", color = GodotColors.textDim, size = 11)
@@ -244,6 +251,7 @@ fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 								text = if (modern) "Novo" else "Novo projeto",
 								icon = "Add",
 								selected = true,
+								height = if (modern) 46 else 36,
 								onClick = { creating = true },
 							)
 						}
@@ -293,27 +301,38 @@ fun ProjectsScreen(activity: BaseGodotEditor, bridge: MobileBridge? = null) {
 private fun ModernUiCard() {
 	val context = LocalContext.current
 	val modern = GodotColors.isModern
-	val shape = if (modern) RoundedCornerShape(22.dp) else RoundedCornerShape(3.dp)
+	val shape = if (modern) RoundedCornerShape(28.dp) else RoundedCornerShape(3.dp)
 	Row(
 		Modifier
 			.fillMaxWidth()
-			.padding(horizontal = if (modern) 20.dp else 12.dp, vertical = if (modern) 14.dp else 8.dp)
+			.padding(horizontal = if (modern) 20.dp else 12.dp, vertical = if (modern) 8.dp else 8.dp)
 			.clip(shape)
-			.background(if (modern) GodotColors.surface.copy(alpha = 0.85f) else GodotColors.base)
-			.border(1.dp, if (modern) GodotColors.borderLight.copy(alpha = 0.75f) else GodotColors.border, shape)
-			.padding(horizontal = 16.dp, vertical = if (modern) 14.dp else 10.dp),
+			.background(if (modern) GodotColors.surface else GodotColors.base)
+			.border(1.dp, if (modern) GodotColors.borderLight.copy(alpha = 0.45f) else GodotColors.border, shape)
+			.padding(horizontal = if (modern) 18.dp else 16.dp, vertical = if (modern) 18.dp else 10.dp),
 		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(14.dp),
+		horizontalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 14.dp),
 	) {
-		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (modern) 4.dp else 2.dp)) {
-			if (modern) {
-				GLabel("Aparência")
+		if (modern) {
+			Box(
+				Modifier.size(50.dp).clip(CircleShape).background(GodotColors.surfaceHi),
+				contentAlignment = Alignment.Center,
+			) {
+				GodotIcon("Tools", Modifier.size(24.dp))
 			}
-			GText("Interface moderna", size = if (modern) 15 else 13, weight = FontWeight.SemiBold)
+		}
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (modern) 3.dp else 2.dp)) {
 			GText(
-				"Visual escuro premium com vidro fosco, cartões e tipografia ampla.",
+				"Interface moderna",
+				size = if (modern) 16 else 13,
+				weight = FontWeight.SemiBold,
+				letterSpacing = if (modern) (-0.2).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+			)
+			GText(
+				"Visual escuro premium com cartões e tipografia ampla.",
 				color = GodotColors.textDim,
-				size = if (modern) 11 else 10,
+				size = if (modern) 13 else 10,
+				lineHeight = if (modern) 18 else 0,
 			)
 		}
 		GCheckbox(checked = modern, onChange = { ModernUi.setEnabled(context, it) })
@@ -323,7 +342,7 @@ private fun ModernUiCard() {
 @Composable
 private fun ProjectRow(project: Project, onOpen: () -> Unit) {
 	val modern = GodotColors.isModern
-	val shape = if (modern) RoundedCornerShape(22.dp) else RoundedCornerShape(0.dp)
+	val shape = if (modern) RoundedCornerShape(28.dp) else RoundedCornerShape(0.dp)
 	val modified = remember(project.dir) {
 		runCatching {
 			SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
@@ -334,25 +353,20 @@ private fun ProjectRow(project: Project, onOpen: () -> Unit) {
 		Modifier
 			.fillMaxWidth()
 			.clip(shape)
-			.background(
-				if (modern) GodotColors.surface.copy(alpha = 0.82f) else GodotColors.base,
-			)
+			.background(if (modern) GodotColors.surface else GodotColors.base)
 			.border(
 				if (modern) 1.dp else 0.dp,
-				if (modern) GodotColors.borderLight.copy(alpha = 0.65f) else Color.Transparent,
+				if (modern) GodotColors.borderLight.copy(alpha = 0.45f) else Color.Transparent,
 				shape,
 			)
 			.clickable(onClick = onOpen)
-			.padding(horizontal = if (modern) 16.dp else 12.dp, vertical = if (modern) 14.dp else 12.dp),
+			.padding(horizontal = if (modern) 18.dp else 12.dp, vertical = if (modern) 18.dp else 12.dp),
 		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 12.dp),
+		horizontalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
 	) {
 		if (modern) {
 			Box(
-				Modifier
-					.size(46.dp)
-					.clip(CircleShape)
-					.background(GodotColors.surfaceHi.copy(alpha = 0.75f)),
+				Modifier.size(50.dp).clip(CircleShape).background(GodotColors.surfaceHi),
 				contentAlignment = Alignment.Center,
 			) {
 				GodotIcon("Folder", Modifier.size(24.dp))
@@ -363,11 +377,11 @@ private fun ProjectRow(project: Project, onOpen: () -> Unit) {
 		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (modern) 4.dp else 1.dp)) {
 			GText(
 				project.name,
-				size = if (modern) 16 else 15,
+				size = if (modern) 17 else 15,
 				weight = if (modern) FontWeight.SemiBold else FontWeight.Medium,
 				maxLines = 1,
 				overflow = TextOverflow.Ellipsis,
-				letterSpacing = if (modern) (-0.2).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+				letterSpacing = if (modern) (-0.3).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
 			)
 			GText(
 				project.dir.absolutePath,
@@ -386,13 +400,10 @@ private fun ProjectRow(project: Project, onOpen: () -> Unit) {
 		}
 		if (modern) {
 			Box(
-				Modifier
-					.size(34.dp)
-					.clip(CircleShape)
-					.background(GodotColors.surfaceHi.copy(alpha = 0.7f)),
+				Modifier.size(38.dp).clip(CircleShape).background(GodotColors.surfaceHi),
 				contentAlignment = Alignment.Center,
 			) {
-				GodotIcon("ArrowRight", Modifier.size(15.dp))
+				GodotIcon("ArrowRight", Modifier.size(16.dp))
 			}
 		} else {
 			GodotIcon("ArrowRight", Modifier.size(16.dp), alpha = 0.7f)
@@ -411,16 +422,16 @@ private fun EmptyProjects(onCreate: () -> Unit) {
 		if (modern) {
 			Box(
 				Modifier
-					.size(82.dp)
+					.size(92.dp)
 					.clip(CircleShape)
-					.background(GodotColors.surface.copy(alpha = 0.9f))
-					.border(1.dp, GodotColors.borderLight.copy(alpha = 0.8f), CircleShape),
+					.background(GodotColors.surface),
 				contentAlignment = Alignment.Center,
 			) {
 				Image(
 					painter = painterResource(org.godotengine.godot.R.drawable.splash_icon),
 					contentDescription = null,
-					modifier = Modifier.size(54.dp),
+					modifier = Modifier.size(58.dp),
+					colorFilter = ColorFilter.tint(Color.White),
 				)
 			}
 		} else {
@@ -430,32 +441,32 @@ private fun EmptyProjects(onCreate: () -> Unit) {
 				modifier = Modifier.size(64.dp),
 			)
 		}
-		Spacer(Modifier.height(if (modern) 24.dp else 16.dp))
+		Spacer(Modifier.height(if (modern) 26.dp else 16.dp))
 		if (modern) {
 			GLabel("Primeiro projeto")
-			Spacer(Modifier.height(8.dp))
+			Spacer(Modifier.height(10.dp))
 		}
 		GText(
 			if (modern) "Comece agora" else "Nenhum projeto ainda",
-			size = if (modern) 32 else 16,
+			size = if (modern) 36 else 16,
 			weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
-			letterSpacing = if (modern) (-0.9).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+			letterSpacing = if (modern) (-1.2).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
 			textAlign = TextAlign.Center,
 		)
-		Spacer(Modifier.height(if (modern) 10.dp else 4.dp))
+		Spacer(Modifier.height(if (modern) 12.dp else 4.dp))
 		GText(
 			"Crie um projeto novo ou abra uma pasta que já tenha project.godot.",
 			color = GodotColors.textDim,
-			size = if (modern) 13 else 12,
+			size = if (modern) 15 else 12,
 			textAlign = TextAlign.Center,
-			lineHeight = if (modern) 19 else 0,
+			lineHeight = if (modern) 21 else 0,
 		)
-		Spacer(Modifier.height(if (modern) 24.dp else 16.dp))
+		Spacer(Modifier.height(if (modern) 26.dp else 16.dp))
 		GButton(
-			text = if (modern) "Novo projeto" else "Novo projeto",
+			text = "Novo projeto",
 			icon = "Add",
 			selected = true,
-			height = if (modern) 46 else 36,
+			height = if (modern) 48 else 36,
 			onClick = onCreate,
 		)
 	}
@@ -469,25 +480,25 @@ private fun PermissionHint(activity: BaseGodotEditor) {
 		horizontalAlignment = Alignment.CenterHorizontally,
 		verticalArrangement = Arrangement.Center,
 	) {
-		GodotIcon("Warning", Modifier.size(if (modern) 46.dp else 40.dp))
-		Spacer(Modifier.height(if (modern) 18.dp else 12.dp))
+		GodotIcon("Warning", Modifier.size(if (modern) 52.dp else 40.dp))
+		Spacer(Modifier.height(if (modern) 20.dp else 12.dp))
 		GText(
 			"Acesso aos arquivos necessário",
-			size = if (modern) 26 else 16,
+			size = if (modern) 30 else 16,
 			weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
-			letterSpacing = if (modern) (-0.5).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+			letterSpacing = if (modern) (-0.8).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
 			textAlign = TextAlign.Center,
 		)
-		Spacer(Modifier.height(if (modern) 8.dp else 4.dp))
+		Spacer(Modifier.height(if (modern) 10.dp else 4.dp))
 		GText(
 			"Permita o acesso para listar e criar projetos em Documents/GodotMagic.",
 			color = GodotColors.textDim,
-			size = if (modern) 13 else 12,
+			size = if (modern) 15 else 12,
 			textAlign = TextAlign.Center,
-			lineHeight = if (modern) 19 else 0,
+			lineHeight = if (modern) 21 else 0,
 		)
-		Spacer(Modifier.height(if (modern) 22.dp else 16.dp))
-		GButton("Permitir", icon = "Lock", selected = true, height = if (modern) 46 else 36, onClick = {
+		Spacer(Modifier.height(if (modern) 26.dp else 16.dp))
+		GButton("Permitir", icon = "Lock", selected = true, height = if (modern) 48 else 36, onClick = {
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 				activity.startActivity(
 					Intent(

@@ -314,23 +314,23 @@ private fun EditorTopBar(
 	Row(
 		Modifier
 			.fillMaxWidth()
-			.height(if (modern) 64.dp else 54.dp)
-			.background(if (modern) GodotColors.base.copy(alpha = 0.92f) else GodotColors.base)
-			.padding(horizontal = if (modern) 8.dp else 4.dp),
+			.height(if (modern) 68.dp else 54.dp)
+			.background(if (modern) Color.Transparent else GodotColors.base)
+			.padding(horizontal = if (modern) 10.dp else 4.dp),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
-		GIconButton("MenuButton", "Menu", size = if (modern) 42 else 40, onClick = onMenu)
+		GIconButton("MenuButton", "Menu", size = if (modern) 44 else 40, iconSize = 20, onClick = onMenu)
 		Column(
-			Modifier.weight(1f).padding(horizontal = if (modern) 8.dp else 4.dp),
+			Modifier.weight(1f).padding(horizontal = if (modern) 10.dp else 4.dp),
 			verticalArrangement = Arrangement.spacedBy(if (modern) 2.dp else 0.dp),
 		) {
 			GText(
 				state.name.ifEmpty { "GodotMagic" },
-				size = if (modern) 16 else 14,
-				weight = if (modern) FontWeight.Bold else FontWeight.SemiBold,
+				size = if (modern) 18 else 14,
+				weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
 				maxLines = 1,
 				overflow = TextOverflow.Ellipsis,
-				letterSpacing = if (modern) (-0.3).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+				letterSpacing = if (modern) (-0.5).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
 			)
 			if (modern) {
 				GLabel(state.scene.removePrefix("res://").ifEmpty { "Nenhuma cena aberta" })
@@ -350,7 +350,7 @@ private fun EditorTopBar(
 		GIconButton(
 			name = if (state.playing) "Stop" else "Play",
 			contentDescription = if (state.playing) "Parar" else "Testar",
-			size = if (modern) 42 else 40,
+			size = if (modern) 44 else 40,
 			iconSize = 20,
 			selected = state.playing,
 			enabled = state.ready,
@@ -358,23 +358,39 @@ private fun EditorTopBar(
 		)
 		GIconButton("Tools", "Mais", size = if (modern) 40 else 38, iconSize = 18, onClick = onMore)
 	}
-	GDivider()
+	if (!modern) {
+		GDivider()
+	}
 }
 
 @Composable
 private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
+	val modern = GodotColors.isModern
 	Row(
-		Modifier.fillMaxWidth().height(38.dp).background(GodotColors.surfaceLow)
-			.horizontalScroll(rememberScrollState()),
+		Modifier
+			.fillMaxWidth()
+			.height(if (modern) 50.dp else 38.dp)
+			.background(if (modern) Color.Transparent else GodotColors.surfaceLow)
+			.horizontalScroll(rememberScrollState())
+			.padding(horizontal = if (modern) 12.dp else 0.dp),
 		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = if (modern) Arrangement.spacedBy(6.dp) else Arrangement.Start,
 	) {
 		state.tabs.forEachIndexed { index, sceneTab ->
 			Row(
 				Modifier
-					.height(38.dp)
-					.background(if (sceneTab.current) GodotColors.base else GodotColors.surfaceLow)
+					.height(if (modern) 38.dp else 38.dp)
+					.clip(if (modern) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp))
+					.background(
+						when {
+							modern && sceneTab.current -> GodotColors.surface
+							modern -> Color.Transparent
+							sceneTab.current -> GodotColors.base
+							else -> GodotColors.surfaceLow
+						},
+					)
 					.gClickable { bridge?.send("scene_tab", index.toString()) }
-					.padding(start = 12.dp, end = 4.dp),
+					.padding(start = if (modern) 12.dp else 12.dp, end = 4.dp),
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(6.dp),
 			) {
@@ -383,6 +399,7 @@ private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
 					sceneTab.title,
 					color = if (sceneTab.current) GodotColors.text else GodotColors.textDim,
 					size = 12,
+					weight = if (modern) FontWeight.Medium else FontWeight.Normal,
 					maxLines = 1,
 					overflow = TextOverflow.Ellipsis,
 					modifier = Modifier.padding(end = 2.dp),
@@ -395,19 +412,28 @@ private fun SceneTabsRow(state: EditorState, bridge: MobileBridge?) {
 					onClick = { bridge?.send("close_tab", index.toString()) },
 				)
 			}
-			GDivider(Modifier.height(38.dp), vertical = true)
+			if (!modern) {
+				GDivider(Modifier.height(38.dp), vertical = true)
+			}
 		}
 	}
-	GDivider()
+	if (!modern) {
+		GDivider()
+	}
 }
 
 @Composable
 private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
+	val modern = GodotColors.isModern
 	Row(
-		Modifier.fillMaxWidth().height(46.dp).background(GodotColors.base)
-			.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+		Modifier
+			.fillMaxWidth()
+			.height(if (modern) 54.dp else 46.dp)
+			.background(if (modern) Color.Transparent else GodotColors.base)
+			.horizontalScroll(rememberScrollState())
+			.padding(horizontal = if (modern) 12.dp else 6.dp),
 		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.spacedBy(6.dp),
+		horizontalArrangement = Arrangement.spacedBy(if (modern) 8.dp else 6.dp),
 	) {
 		GChip("2D", selected = state.screen == "2D", icon = "2D", onClick = {
 			bridge?.send("screen", "2D")
@@ -453,16 +479,19 @@ private fun ToolRow(state: EditorState, bridge: MobileBridge?) {
 			bridge?.send("focus", state.screen)
 		})
 	}
-	GDivider()
+	if (!modern) {
+		GDivider()
+	}
 }
 
 @Composable
 private fun ViewportHistoryOverlay(bridge: MobileBridge?, modifier: Modifier = Modifier) {
+	val shape = if (GodotColors.isModern) RoundedCornerShape(24.dp) else RoundedCornerShape(14.dp)
 	Column(
 		modifier
-			.background(GodotColors.base.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
-			.border(1.dp, GodotColors.borderLight.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
-			.padding(4.dp),
+			.background(if (GodotColors.isModern) GodotColors.surface.copy(alpha = 0.88f) else GodotColors.base.copy(alpha = 0.9f), shape)
+			.border(1.dp, GodotColors.borderLight.copy(alpha = if (GodotColors.isModern) 0.5f else 0.75f), shape)
+			.padding(if (GodotColors.isModern) 6.dp else 4.dp),
 		horizontalAlignment = Alignment.CenterHorizontally,
 		verticalArrangement = Arrangement.spacedBy(2.dp),
 	) {
@@ -511,19 +540,34 @@ private fun EditorRail(tab: EditorTab, onTab: (EditorTab) -> Unit) {
 @Composable
 private fun BottomTabs(tab: EditorTab, onTab: (EditorTab) -> Unit) {
 	val modern = GodotColors.isModern
-	Column {
-		GDivider()
+	if (modern) {
 		Row(
 			Modifier
 				.fillMaxWidth()
-				.height(if (modern) 66.dp else 58.dp)
-				.background(if (modern) Color.Transparent else GodotColors.surfaceLow)
-				.padding(horizontal = if (modern) 6.dp else 0.dp)
-				.horizontalScroll(rememberScrollState()),
+				.padding(horizontal = 16.dp, vertical = 10.dp)
+				.height(68.dp)
+				.clip(RoundedCornerShape(32.dp))
+				.background(GodotColors.surface.copy(alpha = 0.94f))
+				.border(1.dp, GodotColors.borderLight.copy(alpha = 0.5f), RoundedCornerShape(32.dp))
+				.horizontalScroll(rememberScrollState())
+				.padding(horizontal = 6.dp),
 			verticalAlignment = Alignment.CenterVertically,
 		) {
 			EditorTab.entries.forEach { item ->
 				TabButton(item, selected = tab == item, compact = false) { onTab(item) }
+			}
+		}
+	} else {
+		Column {
+			GDivider()
+			Row(
+				Modifier.fillMaxWidth().height(58.dp).background(GodotColors.surfaceLow)
+					.horizontalScroll(rememberScrollState()),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				EditorTab.entries.forEach { item ->
+					TabButton(item, selected = tab == item, compact = false) { onTab(item) }
+				}
 			}
 		}
 	}
@@ -533,16 +577,16 @@ private fun BottomTabs(tab: EditorTab, onTab: (EditorTab) -> Unit) {
 private fun TabButton(tab: EditorTab, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
 	val icon = if (tab == EditorTab.VIEW) "2D" else tab.icon
 	val modern = GodotColors.isModern
-	val shape = if (modern) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp)
+	val shape = if (modern) RoundedCornerShape(22.dp) else RoundedCornerShape(0.dp)
 	Column(
 		Modifier
 			.width(if (compact) 64.dp else 66.dp)
-			.height(if (compact) 56.dp else if (modern) 58.dp else 58.dp)
+			.height(if (compact) 56.dp else 58.dp)
 			.padding(if (modern) 3.dp else 0.dp)
 			.clip(shape)
 			.background(
 				when {
-					selected && modern -> GodotColors.accent
+					selected && modern -> GodotColors.surfaceHi
 					selected -> GodotColors.accentDim
 					modern -> Color.Transparent
 					else -> GodotColors.surfaceLow
@@ -556,12 +600,11 @@ private fun TabButton(tab: EditorTab, selected: Boolean, compact: Boolean, onCli
 			icon,
 			Modifier.size(if (compact) 20.dp else 19.dp),
 			if (selected) 1f else 0.72f,
-			if (modern && selected) Color.Black else Color.Unspecified,
 		)
 		Spacer(Modifier.height(if (modern) 4.dp else 3.dp))
 		GText(
 			tab.label,
-			color = if (selected && modern) Color.Black else if (selected) GodotColors.text else GodotColors.textDim,
+			color = if (selected) GodotColors.text else GodotColors.textDim,
 			size = if (compact) 9 else 9,
 			weight = if (modern) FontWeight.Medium else FontWeight.Normal,
 			maxLines = 1,

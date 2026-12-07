@@ -110,20 +110,20 @@ private val ClassicPalette = GodotPalette(
 
 private val ModernPalette = GodotPalette(
 	background = Color(0xFF000000),
-	base = Color(0xFF0E0E10),
-	surface = Color(0xFF161618),
-	surfaceHi = Color(0xFF222226),
-	surfaceLow = Color(0xFF09090A),
-	input = Color(0xFF121214),
-	border = Color(0xFF1E1E22),
-	borderLight = Color(0xFF2C2C31),
+	base = Color(0xFF111113),
+	surface = Color(0xFF1C1C1E),
+	surfaceHi = Color(0xFF2C2C2E),
+	surfaceLow = Color(0xFF0A0A0B),
+	input = Color(0xFF1C1C1E),
+	border = Color(0xFF2A2A2C),
+	borderLight = Color(0xFF3A3A3C),
 	accent = Color(0xFFFFFFFF),
 	accentBright = Color(0xFFFFFFFF),
 	accentDim = Color(0x1FFFFFFF),
 	selection = Color(0x2EFFFFFF),
-	text = Color(0xFFF5F5F7),
+	text = Color(0xFFFFFFFF),
 	textDim = Color(0xFF8E8E93),
-	textDisabled = Color(0xFF525257),
+	textDisabled = Color(0xFF5A5A5E),
 	danger = Color(0xFFF2F2F7),
 	warning = Color(0xFFD1D1D6),
 	success = Color(0xFFEDEDF0),
@@ -160,13 +160,13 @@ object GodotColors {
 }
 
 val GodotCornerSmall: RoundedCornerShape
-	get() = RoundedCornerShape(if (GodotColors.isModern) 14.dp else 2.dp)
+	get() = RoundedCornerShape(if (GodotColors.isModern) 18.dp else 2.dp)
 
 val GodotCornerMedium: RoundedCornerShape
-	get() = RoundedCornerShape(if (GodotColors.isModern) 20.dp else 2.dp)
+	get() = RoundedCornerShape(if (GodotColors.isModern) 28.dp else 2.dp)
 
 val GodotCornerLarge: RoundedCornerShape
-	get() = RoundedCornerShape(if (GodotColors.isModern) 28.dp else 3.dp)
+	get() = RoundedCornerShape(if (GodotColors.isModern) 32.dp else 3.dp)
 
 /** Ícones oficiais do tema da Godot, entregues pela engine como PNG. */
 object GodotIconStore {
@@ -256,7 +256,7 @@ fun GLabel(
 		family = FontFamily.Monospace,
 		maxLines = maxLines,
 		overflow = overflow,
-		letterSpacing = 1.3.sp,
+		letterSpacing = 1.6.sp,
 	)
 }
 
@@ -362,7 +362,7 @@ fun GIconButton(
 	val background = when {
 		selected -> if (modern) GodotColors.accent else GodotColors.accentDim
 		pressed -> GodotColors.surfaceHi
-		else -> if (modern) Color(0x0AFFFFFF) else Color.Transparent
+		else -> if (modern && size >= 36) GodotColors.surfaceHi else Color.Transparent
 	}
 	val iconTint = when {
 		tint != Color.Unspecified -> tint
@@ -419,12 +419,13 @@ fun GButton(
 		!enabled -> GodotColors.surfaceLow
 		selected -> if (modern) GodotColors.accent else GodotColors.accentDim
 		pressed -> GodotColors.surfaceHi
-		else -> GodotColors.surface
+		else -> if (modern) GodotColors.surface else GodotColors.surface
 	}
 	val borderColor = when {
 		!enabled -> Color.Transparent
 		danger -> if (modern) Color.Transparent else GodotColors.danger.copy(alpha = 0.7f)
-		selected -> if (modern) GodotColors.accent else GodotColors.accent
+		selected -> GodotColors.accent
+		modern -> Color.Transparent
 		else -> GodotColors.borderLight
 	}
 	val fg = when {
@@ -435,7 +436,7 @@ fun GButton(
 	}
 	Row(
 		modifier = modifier
-			.height((if (modern) maxOf(height, 40) else height).dp)
+			.height((if (modern) maxOf(height, 44) else height).dp)
 			.clip(shape)
 			.background(background)
 			.border(1.dp, borderColor, shape)
@@ -445,7 +446,7 @@ fun GButton(
 				enabled = enabled,
 				onClick = onClick,
 			)
-			.padding(horizontal = if (modern) 16.dp else 12.dp),
+			.padding(horizontal = if (modern) 18.dp else 12.dp),
 		verticalAlignment = Alignment.CenterVertically,
 		horizontalArrangement = Arrangement.spacedBy(7.dp),
 	) {
@@ -486,18 +487,18 @@ fun GChip(
 		!enabled -> GodotColors.surfaceLow
 		selected -> if (modern) GodotColors.accent else GodotColors.accentDim
 		pressed -> GodotColors.surfaceHi
-		else -> if (modern) GodotColors.surface.copy(alpha = 0.7f) else Color.Transparent
+		else -> if (modern) GodotColors.surfaceHi else Color.Transparent
 	}
 	Row(
 		modifier = modifier
-			.height(if (modern) 34.dp else 32.dp)
+			.height(if (modern) 36.dp else 32.dp)
 			.clip(shape)
 			.background(background)
 			.border(
 				1.dp,
 				when {
 					selected && modern -> GodotColors.accent
-					modern -> GodotColors.borderLight.copy(alpha = 0.7f)
+					modern -> Color.Transparent
 					selected -> GodotColors.accent
 					else -> GodotColors.borderLight
 				},
@@ -509,7 +510,7 @@ fun GChip(
 				enabled = enabled,
 				onClick = onClick,
 			)
-			.padding(horizontal = if (modern) 14.dp else 10.dp),
+			.padding(horizontal = if (modern) 15.dp else 10.dp),
 		verticalAlignment = Alignment.CenterVertically,
 		horizontalArrangement = Arrangement.spacedBy(6.dp),
 	) {
@@ -539,10 +540,11 @@ fun GChip(
 
 @Composable
 fun GDivider(modifier: Modifier = Modifier, vertical: Boolean = false) {
+	val color = if (GodotColors.isModern) GodotColors.borderLight.copy(alpha = 0.55f) else GodotColors.border
 	if (vertical) {
-		Box(modifier.width(1.dp).background(GodotColors.border))
+		Box(modifier.width(1.dp).background(color))
 	} else {
-		Box(modifier.fillMaxWidth().height(1.dp).background(GodotColors.border))
+		Box(modifier.fillMaxWidth().height(1.dp).background(color))
 	}
 }
 
@@ -560,7 +562,7 @@ fun GTextField(
 	onDone: (() -> Unit)? = null,
 ) {
 	val modern = GodotColors.isModern
-	val shape = if (modern) RoundedCornerShape(16.dp) else RoundedCornerShape(2.dp)
+	val shape = if (modern) RoundedCornerShape(26.dp) else RoundedCornerShape(2.dp)
 	BasicTextField(
 		value = value,
 		onValueChange = onValueChange,
@@ -583,14 +585,14 @@ fun GTextField(
 				Modifier
 					.fillMaxWidth()
 					.clip(shape)
-					.background(GodotColors.input)
-					.border(1.dp, if (modern) GodotColors.borderLight.copy(alpha = 0.8f) else GodotColors.border, shape)
-					.padding(horizontal = if (modern) 14.dp else 10.dp, vertical = if (modern) 13.dp else 9.dp),
+					.background(if (modern) GodotColors.surface else GodotColors.input)
+					.border(1.dp, if (modern) Color.Transparent else GodotColors.border, shape)
+					.padding(horizontal = if (modern) 18.dp else 10.dp, vertical = if (modern) 15.dp else 9.dp),
 				verticalAlignment = Alignment.CenterVertically,
 			) {
 				Box(Modifier.weight(1f)) {
 					if (value.isEmpty() && placeholder.isNotEmpty()) {
-						GText(placeholder, color = GodotColors.textDisabled, size = 14)
+						GText(placeholder, color = GodotColors.textDim, size = if (modern) 15 else 14)
 					}
 					inner()
 				}
@@ -606,18 +608,17 @@ fun GTextField(
 @Composable
 fun GCheckbox(checked: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
 	if (GodotColors.isModern) {
-		val thumbX by animateDpAsState(if (checked) 22.dp else 3.dp, tween(180), label = "switch-thumb")
+		val thumbX by animateDpAsState(if (checked) 26.dp else 4.dp, tween(180), label = "switch-thumb")
 		val track by animateColorAsState(
-			if (checked) GodotColors.accent else GodotColors.surfaceHi,
+			if (checked) Color(0xFF5A5A5E) else Color(0xFF3A3A3C),
 			tween(180),
 			label = "switch-track",
 		)
 		Box(
 			modifier = modifier
-				.size(width = 48.dp, height = 28.dp)
+				.size(width = 56.dp, height = 32.dp)
 				.clip(CircleShape)
 				.background(track)
-				.border(1.dp, if (checked) Color.Transparent else GodotColors.borderLight, CircleShape)
 				.clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) {
 					onChange(!checked)
 				},
@@ -626,9 +627,9 @@ fun GCheckbox(checked: Boolean, enabled: Boolean = true, modifier: Modifier = Mo
 				Modifier
 					.align(Alignment.CenterStart)
 					.offset(x = thumbX)
-					.size(22.dp)
+					.size(26.dp)
 					.clip(CircleShape)
-					.background(if (checked) Color.Black else Color(0xFFB8B8BD)),
+					.background(Color.White),
 			)
 		}
 	} else {
@@ -703,31 +704,33 @@ fun GDialog(
 		Column(
 			modifier = modifier
 				.fillMaxWidth(if (modern) 0.92f else 0.94f)
-				.heightIn(max = 640.dp)
+				.heightIn(max = 680.dp)
 				.clip(shape)
-				.background(GodotColors.base)
-				.border(1.dp, if (modern) GodotColors.borderLight.copy(alpha = 0.85f) else GodotColors.borderLight, shape),
+				.background(if (modern) GodotColors.surface else GodotColors.base)
+				.border(1.dp, if (modern) GodotColors.borderLight.copy(alpha = 0.7f) else GodotColors.borderLight, shape),
 		) {
 			Row(
 				Modifier
 					.fillMaxWidth()
-					.height(if (modern) 58.dp else 44.dp)
-					.background(if (modern) GodotColors.base else GodotColors.surfaceLow)
+					.height(if (modern) 66.dp else 44.dp)
+					.background(if (modern) GodotColors.surface else GodotColors.surfaceLow)
 					.padding(horizontal = if (modern) 20.dp else 12.dp),
 				verticalAlignment = Alignment.CenterVertically,
 			) {
 				GText(
 					title,
 					Modifier.weight(1f),
-					size = if (modern) 18 else 14,
-					weight = if (modern) FontWeight.Bold else FontWeight.SemiBold,
+					size = if (modern) 20 else 14,
+					weight = if (modern) FontWeight.Black else FontWeight.SemiBold,
 					maxLines = 1,
 					overflow = TextOverflow.Ellipsis,
-					letterSpacing = if (modern) (-0.2).sp else TextUnit.Unspecified,
+					letterSpacing = if (modern) (-0.4).sp else TextUnit.Unspecified,
 				)
-				GIconButton("Close", "Fechar", size = if (modern) 38 else 34, iconSize = 16, onClick = onDismiss)
+				GIconButton("Close", "Fechar", size = if (modern) 40 else 34, iconSize = 16, onClick = onDismiss)
 			}
-			GDivider()
+			if (!modern) {
+				GDivider()
+			}
 			Column(Modifier.padding(if (modern) 20.dp else 12.dp), content = content)
 		}
 	}

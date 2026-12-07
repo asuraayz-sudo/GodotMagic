@@ -42,25 +42,25 @@ fun ModernBackdrop(modifier: Modifier = Modifier) {
 		val h = size.height
 		drawRect(
 			Brush.radialGradient(
-				colors = listOf(Color(0x1FFFFFFF), Color(0x0AFFFFFF), Color.Transparent),
-				center = Offset(w * 0.82f, h * 0.02f),
-				radius = w * 1.2f,
+				colors = listOf(Color(0x18FFFFFF), Color(0x08FFFFFF), Color.Transparent),
+				center = Offset(w * 0.84f, h * 0.02f),
+				radius = w * 1.15f,
 			),
 		)
 		drawRect(
 			Brush.radialGradient(
-				colors = listOf(Color(0x12FFFFFF), Color.Transparent),
-				center = Offset(w * 0.08f, h * 0.72f),
+				colors = listOf(Color(0x0EFFFFFF), Color.Transparent),
+				center = Offset(w * 0.05f, h * 0.78f),
 				radius = w * 1.0f,
 			),
 		)
-		val step = 22.dp.toPx()
-		val dot = 0.9.dp.toPx()
+		val step = 24.dp.toPx()
+		val dot = 1.0.dp.toPx()
 		var y = step * 0.5f
 		while (y < h) {
 			var x = step * 0.5f
 			while (x < w) {
-				drawCircle(Color(0x16FFFFFF), dot, Offset(x, y))
+				drawCircle(Color(0x1AFFFFFF), dot, Offset(x, y))
 				x += step
 			}
 			y += step
